@@ -496,9 +496,9 @@ textarea {
         </button>
         
         <!-- 导入：换成了原本的向下箭头 -->
-        <label class="cursor-pointer text-slate-400 hover:text-slate-600 transition active:scale-95 mb-0 flex items-center justify-center" title="导入">
-          <i class="ph-bold ph-download-simple text-[13px]"></i>
-          <input type="file" id="importDataInput" accept=".json,application/json" class="sr-only" />
+        <label class="relative overflow-hidden cursor-pointer text-slate-400 hover:text-slate-600 transition active:scale-95 mb-0 flex items-center justify-center p-0.5" title="导入">
+          <i class="ph-bold ph-download-simple text-[13px] pointer-events-none"></i>
+          <input type="file" id="importDataInput" accept=".json,application/json,text/plain,*/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" style="font-size:0;" />
         </label>
         
         <!-- 备份：换成了原本的向上箭头 -->
@@ -3548,8 +3548,8 @@ window.addEventListener('DOMContentLoaded', () => {
                 <button type="button" id="openSquareBtn" class="text-[10px] text-[#8b7e81] hover:text-slate-600 transition font-bold px-2 py-1 bg-[#f4eff0] border border-[#d8cdd0] rounded active:scale-95 flex items-center gap-1"><i class="ph-bold ph-storefront"></i> 配方广场</button>
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                <label class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition mb-0">
-                  导入 <input type="file" id="customTmplUpload" accept=".html,.txt,.json,text/html,application/json" multiple class="sr-only" />
+                <label class="relative overflow-hidden cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition mb-0 inline-flex items-center">
+                  导入 <input type="file" id="customTmplUpload" accept=".html,.txt,.json,text/html,text/plain,application/json,*/*" multiple class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" style="font-size:0;" />
                 </label>
                 <button type="button" id="exportTmplBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition">导出</button>
                 <button type="button" id="exportGroupTmplBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition">打包该组</button>
@@ -13398,11 +13398,30 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
       };
       ['postImages','postImageUrl','avatarUrl','floatImgUrl','quoteAvatarUrl','thQuoteAvatarUrl','thThreadAvatar1','thThreadAvatar2','thThreadAvatar3'].forEach(k => delete cleanState[k]);
       Object.keys(cleanState).forEach(k => { if (k.endsWith('_buffer')) delete cleanState[k]; });
+      cleanState._savedAt = Date.now();
       if (typeof paipaiDB !== 'undefined') {
         await paipaiDB.setItem('snapshot_heavy_images', heavyImages);
         await paipaiDB.setItem('snapshot_state_v9', cleanState);
       }
-      try { localStorage.setItem('snapshot_state_v9', JSON.stringify(cleanState)); } catch (e) {}
+      const lsClean = { ...cleanState };
+      delete lsClean.postImages;
+      Object.keys(lsClean).forEach(k => {
+        if (typeof lsClean[k] === 'string' && lsClean[k].length > 35000 && k !== 'customTmpl' && k !== 'content') {
+          delete lsClean[k];
+        }
+      });
+      try {
+        localStorage.setItem('snapshot_state_v9', JSON.stringify(lsClean));
+      } catch (e) {
+        try {
+          localStorage.removeItem('paipai_history');
+          localStorage.removeItem('snapshot_custom_presets');
+          localStorage.setItem('snapshot_state_v9', JSON.stringify(lsClean));
+        } catch (e2) {}
+      }
+      if (window.parent && window.parent !== window) {
+        try { window.parent.postMessage({ type: 'PAIPAIGOU_SAVE_STATE', state: lsClean }, window.location.origin); } catch (e) {}
+      }
     };
 
     window.paipaiSavePreset = async function(key, obj) {
