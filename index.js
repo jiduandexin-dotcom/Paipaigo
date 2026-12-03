@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.2.1';
+const APP_VERSION = '2.2.2';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -764,6 +764,11 @@ async function checkExtensionUpdate(statusEl, updateNowBtn, checkBtn) {
     statusEl.textContent = '正在连接 GitHub 检查更新...';
     updateNowBtn.style.display = 'none';
 
+    const nowTime = () => {
+        const d = new Date();
+        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+    };
+
     try {
         let localVer = APP_VERSION;
         try {
@@ -774,28 +779,46 @@ async function checkExtensionUpdate(statusEl, updateNowBtn, checkBtn) {
             }
         } catch (e) {}
 
-        // 优先直连 raw.githubusercontent.com（避免 jsDelivr 缓存旧版本），失败时才走 CDN 兜底
-        const primaryUrls = REMOTE_MANIFEST_URLS.filter(u => !u.includes('cdn.jsdelivr.net'));
-        const fallbackUrls = REMOTE_MANIFEST_URLS.filter(u => u.includes('cdn.jsdelivr.net'));
         let remoteJson = null;
 
-        for (const group of [primaryUrls, fallbackUrls]) {
-            if (remoteJson || group.length === 0) break;
-            try {
-                remoteJson = await Promise.any(
-                    group.map(async (url) => {
-                        const res = await fetchWithTimeout(url + '?t=' + Date.now(), 4500);
-                        if (!res.ok) throw new Error('HTTP ' + res.status);
-                        const j = await res.json();
-                        if (!j || !j.version) throw new Error('Invalid manifest');
-                        return j;
-                    })
-                );
-            } catch (e) {}
+        // 1. 优先查 GitHub Contents API（实时无 5 分钟 CDN 缓存）
+        try {
+            const apiRes = await fetchWithTimeout(
+                'https://api.github.com/repos/Ctl56/paipaigou-st-extension/contents/manifest.json?t=' + Date.now(),
+                4500
+            );
+            if (apiRes.ok) {
+                const apiData = await apiRes.json();
+                if (apiData && apiData.content) {
+                    const decoded = decodeURIComponent(escape(atob(apiData.content.replace(/\s/g, ''))));
+                    const parsed = JSON.parse(decoded);
+                    if (parsed && parsed.version) remoteJson = parsed;
+                }
+            }
+        } catch (e) {}
+
+        // 2. 备用直连 raw.githubusercontent.com / jsDelivr
+        if (!remoteJson) {
+            const primaryUrls = REMOTE_MANIFEST_URLS.filter(u => !u.includes('cdn.jsdelivr.net'));
+            const fallbackUrls = REMOTE_MANIFEST_URLS.filter(u => u.includes('cdn.jsdelivr.net'));
+            for (const group of [primaryUrls, fallbackUrls]) {
+                if (remoteJson || group.length === 0) break;
+                try {
+                    remoteJson = await Promise.any(
+                        group.map(async (url) => {
+                            const res = await fetchWithTimeout(url + '?t=' + Date.now(), 4500);
+                            if (!res.ok) throw new Error('HTTP ' + res.status);
+                            const j = await res.json();
+                            if (!j || !j.version) throw new Error('Invalid manifest');
+                            return j;
+                        })
+                    );
+                } catch (e) {}
+            }
         }
 
         if (!remoteJson || !remoteJson.version) {
-            statusEl.textContent = `当前 v${localVer} · 无法连接 GitHub`;
+            statusEl.textContent = `当前 v${localVer} · 无法连接 GitHub（${nowTime()}）`;
             return;
         }
 
@@ -803,7 +826,7 @@ async function checkExtensionUpdate(statusEl, updateNowBtn, checkBtn) {
             statusEl.textContent = `发现新版本 v${remoteJson.version}，当前 v${localVer}`;
             updateNowBtn.style.display = 'inline-block';
         } else {
-            statusEl.textContent = `已是最新版本 v${localVer}`;
+            statusEl.textContent = `已是最新版本 v${localVer}（${nowTime()} 已检查）`;
         }
     } finally {
         if (checkBtn) {

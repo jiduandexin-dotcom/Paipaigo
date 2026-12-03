@@ -141,7 +141,7 @@ textarea {
       flex-direction: column !important;
       background: #ffffff !important;
  /* 修复左右间隙 */
-          padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0) 0 !important;
+          padding: 0 !important;
       margin: 0 !important;
       box-sizing: border-box !important;
       /* 强制截断外围滚动 */
@@ -247,7 +247,7 @@ textarea {
       flex-direction: column !important;
       background: #ffffff !important;
       /* 修复左右间隙 */
-          padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0) 0 !important;
+          padding: 0 !important;
       margin: 0 !important;
       box-sizing: border-box !important;
     }
@@ -14057,6 +14057,67 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
           showToast('未检测到当前打开的角色卡');
         }
       });
+    })();
+  </script>
+
+
+  <style>
+    body > header {
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      width: 100% !important;
+      z-index: 60 !important;
+      transition: transform 0.22s ease !important;
+      will-change: transform;
+    }
+    body > header.ppg-header-hidden {
+      transform: translateY(-110%) !important;
+    }
+    body.is-fullscreen-mode > header {
+      display: none !important;
+    }
+  </style>
+  <script>
+    (function initSmartScrollHeader() {
+      const header = document.querySelector('body > header');
+      if (!header) return;
+
+      const syncBodyOffset = () => {
+        if (document.body.classList.contains('is-fullscreen-mode')) return;
+        const h = header.offsetHeight;
+        if (h > 0) document.body.style.paddingTop = h + 'px';
+      };
+
+      syncBodyOffset();
+      window.addEventListener('resize', syncBodyOffset);
+      if (typeof ResizeObserver !== 'undefined') {
+        try { new ResizeObserver(syncBodyOffset).observe(header); } catch (e) {}
+      }
+
+      let lastY = window.scrollY || document.documentElement.scrollTop || 0;
+      let ticking = false;
+
+      window.addEventListener('scroll', () => {
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(() => {
+          ticking = false;
+          const curY = window.scrollY || document.documentElement.scrollTop || 0;
+          const delta = curY - lastY;
+          const headerH = header.offsetHeight || 64;
+
+          if (curY <= headerH) {
+            header.classList.remove('ppg-header-hidden');
+          } else if (delta > 8) {
+            header.classList.add('ppg-header-hidden');
+          } else if (delta < -6) {
+            header.classList.remove('ppg-header-hidden');
+          }
+          lastY = curY < 0 ? 0 : curY;
+        });
+      }, { passive: true });
     })();
   </script>
 
