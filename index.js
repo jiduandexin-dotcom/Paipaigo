@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.2.9';
+const APP_VERSION = '2.3.1';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -112,24 +112,25 @@ async function getActiveCharacterInfo() {
     let name = '';
     let avatarUrl = '';
     try {
-        const ctx = SillyTavern.getContext();
-        const ch = (ctx?.characters && ctx.characterId !== undefined) ? ctx.characters[ctx.characterId] : null;
-        if (ch?.name) name = ch.name;
-        else if (ctx?.name2) name = ctx.name2;
-        if (ch?.avatar) {
-            avatarUrl = `/characters/${encodeURIComponent(ch.avatar)}`;
+        const aiMsgs = document.querySelectorAll('#chat .mes[is_user="false"]');
+        const lastAi = aiMsgs[aiMsgs.length - 1];
+        if (lastAi) {
+            name = lastAi.querySelector('.name_text')?.textContent?.trim() || '';
+            avatarUrl = lastAi.querySelector('.avatar img')?.src || '';
         }
     } catch (e) {}
-    if (!avatarUrl || !name) {
-        try {
-            const aiMsgs = document.querySelectorAll('#chat .mes[is_user="false"]');
-            const lastAi = aiMsgs[aiMsgs.length - 1];
-            if (lastAi) {
-                if (!name) name = lastAi.querySelector('.name_text')?.textContent?.trim() || '';
-                if (!avatarUrl) avatarUrl = lastAi.querySelector('.avatar img')?.src || '';
+    try {
+        const ctx = typeof SillyTavern !== 'undefined' ? SillyTavern.getContext() : null;
+        const ch = (ctx?.characters && ctx.characterId !== undefined) ? ctx.characters[ctx.characterId] : null;
+        if (!name) name = ch?.name || ctx?.name2 || '';
+        if (!avatarUrl && ch?.avatar) {
+            if (typeof ctx.getThumbnailUrl === 'function') {
+                avatarUrl = ctx.getThumbnailUrl('avatar', ch.avatar);
+            } else {
+                avatarUrl = `/thumbnail?type=avatar&file=${encodeURIComponent(ch.avatar)}`;
             }
-        } catch (e) {}
-    }
+        }
+    } catch (e) {}
     const avatarDataUrl = avatarUrl ? await imageUrlToDataUrl(avatarUrl) : '';
     return { name, avatarDataUrl };
 }
@@ -146,14 +147,15 @@ let collectedSegments = [];
 let lastExportImage = { dataUrl: '', fileName: '' };
 
 function ensureModal() {
-    if (modalEl) return modalEl;
+    if (modalEl && document.body.contains(modalEl)) return modalEl;
 
     modalEl = document.createElement('div');
     modalEl.id = 'paipaigou-st-modal';
     modalEl.className = /Android/i.test(navigator.userAgent) ? 'paipaigou-hidden paipaigou-android' : 'paipaigou-hidden';
+    modalEl.style.cssText = 'position:fixed;inset:0;width:100vw;height:100dvh;z-index:2147483640;background:#ffffff;padding:0;margin:0;box-sizing:border-box;';
     modalEl.innerHTML = `
-        <div id="paipaigou-st-dialog">
-            <iframe id="paipaigou-st-iframe" allow="clipboard-read; clipboard-write"></iframe>
+        <div id="paipaigou-st-dialog" style="width:100%;height:100%;display:flex;flex-direction:column;background:#ffffff;">
+            <iframe id="paipaigou-st-iframe" allow="clipboard-read; clipboard-write" style="width:100%;height:100%;flex:1;border:none;background:#ffffff;"></iframe>
         </div>
     `;
 
@@ -180,28 +182,39 @@ function sendPayloadToApp(payload) {
         localStorage.setItem(PENDING_IMPORT_KEY, JSON.stringify(payload));
     } catch (e) {}
 
-    if (iframeLoaded && iframeEl && iframeEl.contentWindow) {
-        iframeEl.contentWindow.postMessage(
-            { type: 'PAIPAIGOU_APPLY_TEMPLATE', ...payload },
-            window.location.origin
-        );
+    if (iframeLoaded && iframeEl?.contentWindow) {
+        iframeEl.contentWindow.postMessage(payload, window.location.origin);
+    } else if (iframeEl) {
+        iframeEl.addEventListener('load', () => {
+            setTimeout(() => {
+                iframeEl?.contentWindow?.postMessage(payload, window.location.origin);
+            }, 150);
+        }, { once: true });
     }
 }
 
 function openModal(payload = null) {
-    ensureModal();
-    if (payload) {
-        sendPayloadToApp(payload);
+    try {
+        ensureModal();
+        if (payload) {
+            sendPayloadToApp(payload);
+        }
+        if (!iframeEl.getAttribute('src')) {
+            iframeLoaded = false;
+            iframeEl.src = APP_URL;
+        }
+        modalEl.classList.remove('paipaigou-hidden');
+        modalEl.style.display = 'flex';
+    } catch (err) {
+        console.error('[排排狗] 打开工作台失败:', err);
     }
-    if (!iframeEl.getAttribute('src')) {
-        iframeLoaded = false;
-        iframeEl.src = APP_URL;
-    }
-    modalEl.classList.remove('paipaigou-hidden');
 }
 
 function closeModal() {
-    if (modalEl) modalEl.classList.add('paipaigou-hidden');
+    if (modalEl) {
+        modalEl.classList.add('paipaigou-hidden');
+        modalEl.style.display = 'none';
+    }
 }
 
 function dataUrlToFile(dataUrl, fileName) {
@@ -584,25 +597,38 @@ function updateFloatBarUI() {
 
 function showFloatBar(text, authorName = '') {
     if (!text || !text.trim()) return;
-    pendingSelection = { text: text.trim(), authorName };
-    ensureFloatBar();
-    updateFloatBarUI();
-    applyHostTheme(floatBarEl);
-    floatBarEl.classList.remove('paipaigou-hidden');
+    try {
+        pendingSelection = { text: text.trim(), authorName };
+        ensureFloatBar();
+        if (!document.body.contains(floatBarEl)) document.body.appendChild(floatBarEl);
+        updateFloatBarUI();
+        applyHostTheme(floatBarEl);
+        floatBarEl.classList.remove('paipaigou-hidden');
+        floatBarEl.style.display = 'flex';
+    } catch (err) {
+        console.error('[排排狗] 显示浮条失败:', err);
+    }
 }
 
 function hideFloatBar() {
-    if (floatBarEl) floatBarEl.classList.add('paipaigou-hidden');
+    if (floatBarEl) {
+        floatBarEl.classList.add('paipaigou-hidden');
+        floatBarEl.style.display = 'none';
+    }
 }
 
 function getMessageAuthorFromNode(node) {
-    if (!node) return '';
-    const el = node.nodeType === 1 ? node : node.parentElement;
-    const mesEl = el?.closest?.('.mes');
-    if (!mesEl) return '';
-    const mesId = Number(mesEl.getAttribute('mesid'));
-    const context = SillyTavern.getContext();
-    return context?.chat?.[mesId]?.name || '';
+    try {
+        if (!node) return '';
+        const el = node.nodeType === 1 ? node : node.parentElement;
+        const mesEl = el?.closest?.('.mes');
+        if (!mesEl) return '';
+        const mesId = Number(mesEl.getAttribute('mesid'));
+        const context = typeof SillyTavern !== 'undefined' ? SillyTavern.getContext() : null;
+        return context?.chat?.[mesId]?.name || mesEl.querySelector('.name_text')?.textContent?.trim() || '';
+    } catch (e) {
+        return '';
+    }
 }
 
 const TRIGGER_MODE_KEY = 'paipaigou_trigger_mode';
@@ -629,9 +655,8 @@ function setTriggerMode(mode) {
 }
 
 function bindChatSelectionAndDoubleTap() {
-    const chatEl = document.getElementById('chat');
-    if (!chatEl || chatEl.dataset.paipaiBound) return;
-    chatEl.dataset.paipaiBound = '1';
+    if (document.documentElement.dataset.paipaiChatBound) return;
+    document.documentElement.dataset.paipaiChatBound = '1';
 
     let selTimer = null;
     const checkSelection = () => {
@@ -642,7 +667,7 @@ function bindChatSelectionAndDoubleTap() {
             const text = sel.toString().trim();
             if (!text) return;
             const anchorEl = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
-            if (!anchorEl?.closest?.('#chat .mes_text')) return;
+            if (!anchorEl?.closest?.('#chat .mes_text, .mes_text')) return;
             showFloatBar(text, getMessageAuthorFromNode(anchorEl));
         }, 120);
     };
@@ -652,11 +677,15 @@ function bindChatSelectionAndDoubleTap() {
         if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
         checkSelection();
     });
-    chatEl.addEventListener('mouseup', checkSelection);
-    chatEl.addEventListener('touchend', checkSelection);
+    document.addEventListener('mouseup', (e) => {
+        if (e.target?.closest?.('#chat .mes_text, .mes_text')) checkSelection();
+    });
+    document.addEventListener('touchend', (e) => {
+        if (e.target?.closest?.('#chat .mes_text, .mes_text')) checkSelection();
+    }, { passive: true });
 
     const triggerParagraph = (targetEl) => {
-        const mesTextEl = targetEl.closest('.mes_text');
+        const mesTextEl = targetEl?.closest?.('#chat .mes_text, .mes_text');
         if (!mesTextEl) return;
         const blockEl = targetEl.closest('.mes_text p, .mes_text li, .mes_text blockquote');
         const text = (blockEl ? blockEl.innerText : mesTextEl.innerText || '').trim();
@@ -667,8 +696,8 @@ function bindChatSelectionAndDoubleTap() {
 
     const isBarOpen = () => !!(floatBarEl && !floatBarEl.classList.contains('paipaigou-hidden'));
 
-    chatEl.addEventListener('dblclick', (e) => {
-        if (!e.target.closest('.mes_text')) return;
+    document.addEventListener('dblclick', (e) => {
+        if (!e.target?.closest?.('#chat .mes_text, .mes_text')) return;
         if (getTriggerMode() === 'double_tap' || isBarOpen()) {
             triggerParagraph(e.target);
         }
@@ -677,8 +706,8 @@ function bindChatSelectionAndDoubleTap() {
     let tapCount = 0;
     let lastTap = 0;
     let lastTarget = null;
-    chatEl.addEventListener('touchend', (e) => {
-        if (!e.target.closest('.mes_text')) return;
+    document.addEventListener('touchend', (e) => {
+        if (!e.target?.closest?.('#chat .mes_text, .mes_text')) return;
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed && sel.toString().trim()) return;
 
@@ -711,9 +740,9 @@ function bindChatSelectionAndDoubleTap() {
 
     let lpTimer = null;
     let lpMoved = false;
-    chatEl.addEventListener('touchstart', (e) => {
+    document.addEventListener('touchstart', (e) => {
         if (getTriggerMode() !== 'long_press') return;
-        if (e.touches.length !== 1 || !e.target.closest('.mes_text')) return;
+        if (e.touches.length !== 1 || !e.target?.closest?.('#chat .mes_text, .mes_text')) return;
         lpMoved = false;
         const target = e.target;
         clearTimeout(lpTimer);
@@ -724,12 +753,12 @@ function bindChatSelectionAndDoubleTap() {
             triggerParagraph(target);
         }, 500);
     }, { passive: true });
-    chatEl.addEventListener('touchmove', () => {
+    document.addEventListener('touchmove', () => {
         lpMoved = true;
         clearTimeout(lpTimer);
     }, { passive: true });
-    chatEl.addEventListener('touchend', () => clearTimeout(lpTimer), { passive: true });
-    chatEl.addEventListener('touchcancel', () => clearTimeout(lpTimer), { passive: true });
+    document.addEventListener('touchend', () => clearTimeout(lpTimer), { passive: true });
+    document.addEventListener('touchcancel', () => clearTimeout(lpTimer), { passive: true });
 }
 
 function getFolderNameFromUrl() {
@@ -839,7 +868,7 @@ async function checkExtensionUpdate(statusEl, updateNowBtn, checkBtn) {
 }
 
 async function performExtensionUpdate(statusEl) {
-    const context = SillyTavern.getContext();
+    const context = typeof SillyTavern !== 'undefined' ? SillyTavern.getContext() : null;
     const folder = getFolderNameFromUrl();
     statusEl.textContent = '正在拉取更新...';
 
@@ -893,7 +922,7 @@ async function performExtensionUpdate(statusEl) {
 
 function mountSettingsPanel() {
     if (document.getElementById('paipaigou-st-settings')) return;
-    const container = document.getElementById('extensions_settings2');
+    const container = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
     if (!container) return;
 
     const wrapper = document.createElement('div');
@@ -906,7 +935,7 @@ function mountSettingsPanel() {
         </div>
         <div class="inline-drawer-content">
             <div style="display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;">
-                <button type="button" id="paipaigou-open-btn" class="menu_button">打开排排狗工作台</button>
+                <button type="button" id="paipaigou-open-btn" class="menu_button" style="width:100%;min-width:100%;white-space:nowrap;display:flex;align-items:center;justify-content:center;box-sizing:border-box;">打开排排狗工作台</button>
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
                     <label for="paipaigou-trigger-mode" style="font-size: 13px; white-space: nowrap; flex-shrink: 0;">快捷召唤</label>
                     <select id="paipaigou-trigger-mode" class="text_pole" style="flex: 1; min-width: 0; margin: 0;">
@@ -966,7 +995,8 @@ function mountExtensionsMenuButton() {
 }
 
 function registerSlashCommand() {
-    const context = SillyTavern.getContext();
+    try {
+    const context = typeof SillyTavern !== 'undefined' ? SillyTavern.getContext() : null;
     if (!context?.SlashCommandParser || !context?.SlashCommand) return;
 
     context.SlashCommandParser.addCommandObject(
@@ -979,6 +1009,7 @@ function registerSlashCommand() {
             helpString: '打开排排狗工作台',
         })
     );
+    } catch (e) {}
 }
 
 window.addEventListener('message', (event) => {
@@ -1019,14 +1050,20 @@ window.addEventListener('message', (event) => {
     }
 });
 
+function initPaipaiExtension() {
+    mountSettingsPanel();
+    mountExtensionsMenuButton();
+    registerSlashCommand();
+    bindChatSelectionAndDoubleTap();
+}
+
 jQuery(async () => {
-    const context = SillyTavern.getContext();
-    context.eventSource.on(context.event_types.APP_READY, () => {
-        mountSettingsPanel();
-        mountExtensionsMenuButton();
-        registerSlashCommand();
-        bindChatSelectionAndDoubleTap();
-    });
+    initPaipaiExtension();
+    try {
+        const context = SillyTavern.getContext();
+        context?.eventSource?.on?.(context.event_types.APP_READY, initPaipaiExtension);
+    } catch (e) {}
+    setTimeout(initPaipaiExtension, 1500);
 });
 
 window.addEventListener('pagehide', () => {
