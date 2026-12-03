@@ -1,15 +1,33 @@
 /* 排排狗 SillyTavern 插件样式（严格作用域隔离） */
 #paipaigou-st-modal {
-    position: fixed;
-    inset: 0;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
     z-index: 2147483640 !important;
-    background: #ffffff;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: stretch;
-    padding: 0;
-    box-sizing: border-box;
+    background: #ffffff !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+}
+
+#paipaigou-st-modal::before {
+    content: "" !important;
+    position: fixed !important;
+    top: -100px !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: -100px !important;
+    background: #ffffff !important;
+    z-index: -1 !important;
+    pointer-events: none !important;
 }
 
 #paipaigou-st-modal.paipaigou-hidden,
@@ -263,8 +281,7 @@
     right: 0 !important;
     bottom: 0 !important;
     width: 100vw !important;
-    height: 100dvh !important;
-    min-height: 100vh !important;
+    height: 100% !important;
     z-index: 2147483645 !important;
     background: rgba(18, 15, 17, 0.76) !important;
     display: flex !important;
