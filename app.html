@@ -496,10 +496,10 @@ textarea {
         </button>
         
         <!-- 导入：换成了原本的向下箭头 -->
-        <label class="relative overflow-hidden cursor-pointer text-slate-400 hover:text-slate-600 transition active:scale-95 mb-0 flex items-center justify-center p-0.5" title="导入">
-          <i class="ph-bold ph-download-simple text-[13px] pointer-events-none"></i>
-          <input type="file" id="importDataInput" accept=".json,application/json,text/plain,*/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" style="font-size:0;" />
-        </label>
+        <button type="button" id="importDataTriggerBtn" class="cursor-pointer text-slate-400 hover:text-slate-600 transition active:scale-95 mb-0 flex items-center justify-center p-0.5" title="导入">
+          <i class="ph-bold ph-download-simple text-[13px]"></i>
+        </button>
+        <input type="file" id="importDataInput" class="hidden" />
         
         <!-- 备份：换成了原本的向上箭头 -->
         <button id="exportDataBtn" class="text-slate-400 hover:text-slate-600 transition active:scale-95 flex items-center justify-center" title="备份">
@@ -3548,9 +3548,8 @@ window.addEventListener('DOMContentLoaded', () => {
                 <button type="button" id="openSquareBtn" class="text-[10px] text-[#8b7e81] hover:text-slate-600 transition font-bold px-2 py-1 bg-[#f4eff0] border border-[#d8cdd0] rounded active:scale-95 flex items-center gap-1"><i class="ph-bold ph-storefront"></i> 配方广场</button>
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                <label class="relative overflow-hidden cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition mb-0 inline-flex items-center">
-                  导入 <input type="file" id="customTmplUpload" accept=".html,.txt,.json,text/html,text/plain,application/json,*/*" multiple class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" style="font-size:0;" />
-                </label>
+                <button type="button" id="customTmplImportTriggerBtn" class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition mb-0 inline-flex items-center">导入</button>
+                <input type="file" id="customTmplUpload" multiple class="hidden" />
                 <button type="button" id="exportTmplBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition">导出</button>
                 <button type="button" id="exportGroupTmplBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition">打包该组</button>
                 <button type="button" id="saveTmplPresetBtn" class="bg-[#d8cdd0] hover:bg-[#c5b9bc] text-slate-800 px-2.5 py-1 rounded text-[10px] font-bold transition shadow-sm">保存</button>
@@ -11068,20 +11067,20 @@ const thQModal = gid('thQuoteModal');
       gid('tmplPresetSelect').value = ''; 
     };
  
-      gid('customTmplUpload')?.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files);
-      if (files.length === 0) return;
+      window.__paipaiImportCustomTmplItems = async function(fileItems) {
+      if (!Array.isArray(fileItems) || fileItems.length === 0) return;
 
       let importedCount = 0;
       let lastImportedName = '';
       let customGroups = JSON.parse(localStorage.getItem('snapshot_custom_groups') || '[]');
 
-      for (const file of files) {
+      for (const file of fileItems) {
         try {
-          const text = await file.text();
+          const text = String(file.text || '');
+          const fname = String(file.name || '未命名模板.html');
           
           // 1. 如果导入的是打包合集 (.json)
-          if (file.name.endsWith('.json')) {
+          if (fname.toLowerCase().endsWith('.json')) {
             const json = JSON.parse(text);
             const templateDict = json.presets || json; // 兼容全站备份包和纯模板包
             for (let name in templateDict) {
@@ -11098,7 +11097,7 @@ const thQModal = gid('thQuoteModal');
           } 
           // 2. 如果导入的是单个或多个 .html / .txt 文件
           else {
-            const recipeName = file.name.replace(/\.[^/.]+$/, "");
+            const recipeName = fname.replace(/\.[^/.]+$/, "");
             customPresets[recipeName] = text;
             importedCount++;
             lastImportedName = recipeName;
@@ -11139,6 +11138,28 @@ const thQModal = gid('thQuoteModal');
       } else {
         showToast('未识别到有效的模板文件');
       }
+    };
+
+    gid('customTmplImportTriggerBtn')?.addEventListener('click', () => {
+      try {
+        if (window.parent && window.parent !== window && typeof window.parent.__paipaigouPickFiles === 'function') {
+          window.parent.__paipaigouPickFiles({ multiple: true }, (items) => {
+            if (items && items.length > 0) window.__paipaiImportCustomTmplItems(items);
+          });
+          return;
+        }
+      } catch (e) {}
+      gid('customTmplUpload')?.click();
+    });
+
+    gid('customTmplUpload')?.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (files.length === 0) return;
+      const items = [];
+      for (const f of files) {
+        try { items.push({ name: f.name, text: await f.text() }); } catch (err) {}
+      }
+      await window.__paipaiImportCustomTmplItems(items);
       e.target.value = '';
     });
 
@@ -12148,13 +12169,9 @@ const thQModal = gid('thQuoteModal');
       if(typeof showToast === 'function') showToast('全站数据及配方已下载');
     });
 
-    gid('importDataInput')?.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async (ev) => {
+    window.__paipaiImportBackupText = async function(rawInput) {
         try {
-          let rawText = (ev.target.result || '').replace(/^\uFEFF/, '').trim();
+          let rawText = String(rawInput || '').replace(/^\uFEFF/, '').trim();
           const data = JSON.parse(rawText);
           if (!data || typeof data !== 'object') throw new Error('无效的 JSON 对象');
 
@@ -12216,7 +12233,25 @@ const thQModal = gid('thQuoteModal');
           console.error('导入备份报错:', err);
           if (typeof showToast === 'function') showToast('导入失败：' + (err.message || '文件格式错误'));
         }
-      };
+    };
+
+    gid('importDataTriggerBtn')?.addEventListener('click', () => {
+      try {
+        if (window.parent && window.parent !== window && typeof window.parent.__paipaigouPickFiles === 'function') {
+          window.parent.__paipaigouPickFiles({ multiple: false }, (items) => {
+            if (items && items[0]) window.__paipaiImportBackupText(items[0].text);
+          });
+          return;
+        }
+      } catch (e) {}
+      gid('importDataInput')?.click();
+    });
+
+    gid('importDataInput')?.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => window.__paipaiImportBackupText(ev.target.result || '');
       reader.readAsText(file);
       e.target.value = '';
     });
@@ -13782,7 +13817,7 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
           prepare: closeGlobalSettingsIfOpen
         },
         {
-          selector: '#customTmplUpload',
+          selector: '#customTmplImportTriggerBtn',
           tag: '自定义模板区',
           title: '自定义模板在这里导入与管理',
           desc: '已为你展开自定义模板区：可以点击这里批量导入 .html 模板文件，也能切换分组、搜索、编辑或导出自己的模板。',
@@ -13808,7 +13843,7 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
           }
         },
         {
-          selector: '#importDataInput',
+          selector: '#importDataTriggerBtn',
           tag: '顶栏本地备份',
           title: '导入导出全站本地备份',
           desc: '关闭设置后，顶栏向下箭头可导入全站备份 .json 文件，向上箭头可导出全部数据与配方。',

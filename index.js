@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.2.5';
+const APP_VERSION = '2.2.6';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -133,6 +133,45 @@ async function getActiveCharacterInfo() {
     const avatarDataUrl = avatarUrl ? await imageUrlToDataUrl(avatarUrl) : '';
     return { name, avatarDataUrl };
 }
+
+
+// 在酒馆父窗口原生调起文件选择器（绕过 iOS iframe 内 <input type="file"> 失效和文件变灰问题）
+window.__paipaigouPickFiles = function(options, onFilesRead) {
+    const multiple = !!(options && options.multiple);
+    const oldInput = document.getElementById('paipaigou-host-file-picker');
+    if (oldInput) oldInput.remove();
+
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.id = 'paipaigou-host-file-picker';
+    if (multiple) inp.multiple = true;
+    // 故意不设 accept，彻底避免 iOS 文件选择器把 .json / .html 变灰点不了
+    inp.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;';
+    document.body.appendChild(inp);
+
+    inp.addEventListener('change', async () => {
+        const files = Array.from(inp.files || []);
+        inp.remove();
+        if (!files.length || typeof onFilesRead !== 'function') return;
+        const results = [];
+        for (const f of files) {
+            try {
+                const text = await new Promise((resolve, reject) => {
+                    const r = new FileReader();
+                    r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
+                    r.onerror = () => reject(r.error || new Error('读取失败'));
+                    r.readAsText(f);
+                });
+                results.push({ name: f.name || 'file', text });
+            } catch (err) {
+                console.warn('读取文件失败:', f?.name, err);
+            }
+        }
+        onFilesRead(results);
+    }, { once: true });
+
+    inp.click();
+};
 
 let modalEl = null;
 let iframeEl = null;
