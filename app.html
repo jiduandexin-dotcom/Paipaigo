@@ -496,10 +496,10 @@ textarea {
         </button>
         
         <!-- 导入：换成了原本的向下箭头 -->
-        <button type="button" id="importDataTriggerBtn" class="cursor-pointer text-slate-400 hover:text-slate-600 transition active:scale-95 mb-0 flex items-center justify-center p-0.5" title="导入">
+        <label id="importDataTriggerBtn" class="cursor-pointer text-slate-400 hover:text-slate-600 transition active:scale-95 mb-0 flex items-center justify-center p-0.5" title="导入">
           <i class="ph-bold ph-download-simple text-[13px]"></i>
-        </button>
-        <input type="file" id="importDataInput" class="hidden" />
+          <input type="file" id="importDataInput" class="hidden" />
+        </label>
         
         <!-- 备份：换成了原本的向上箭头 -->
         <button id="exportDataBtn" class="text-slate-400 hover:text-slate-600 transition active:scale-95 flex items-center justify-center" title="备份">
@@ -3548,8 +3548,9 @@ window.addEventListener('DOMContentLoaded', () => {
                 <button type="button" id="openSquareBtn" class="text-[10px] text-[#8b7e81] hover:text-slate-600 transition font-bold px-2 py-1 bg-[#f4eff0] border border-[#d8cdd0] rounded active:scale-95 flex items-center gap-1"><i class="ph-bold ph-storefront"></i> 配方广场</button>
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                <button type="button" id="customTmplImportTriggerBtn" class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition mb-0 inline-flex items-center">导入</button>
-                <input type="file" id="customTmplUpload" multiple class="hidden" />
+                <label id="customTmplImportTriggerBtn" class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition mb-0 inline-flex items-center">
+                  导入 <input type="file" id="customTmplUpload" multiple class="hidden" />
+                </label>
                 <button type="button" id="exportTmplBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition">导出</button>
                 <button type="button" id="exportGroupTmplBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded text-[10px] font-bold transition">打包该组</button>
                 <button type="button" id="saveTmplPresetBtn" class="bg-[#d8cdd0] hover:bg-[#c5b9bc] text-slate-800 px-2.5 py-1 rounded text-[10px] font-bold transition shadow-sm">保存</button>
@@ -11140,14 +11141,6 @@ const thQModal = gid('thQuoteModal');
       }
     };
 
-    gid('customTmplImportTriggerBtn')?.addEventListener('click', () => {
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ type: 'PAIPAIGOU_OPEN_IMPORT_SHEET', mode: 'template' }, window.location.origin);
-        return;
-      }
-      gid('customTmplUpload')?.click();
-    });
-
     gid('customTmplUpload')?.addEventListener('change', async (e) => {
       const files = Array.from(e.target.files || []);
       if (files.length === 0) return;
@@ -12230,14 +12223,6 @@ const thQModal = gid('thQuoteModal');
           if (typeof showToast === 'function') showToast('导入失败：' + (err.message || '文件格式错误'));
         }
     };
-
-    gid('importDataTriggerBtn')?.addEventListener('click', () => {
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ type: 'PAIPAIGOU_OPEN_IMPORT_SHEET', mode: 'backup' }, window.location.origin);
-        return;
-      }
-      gid('importDataInput')?.click();
-    });
 
     gid('importDataInput')?.addEventListener('change', (e) => {
       const file = e.target.files[0];
@@ -14188,22 +14173,6 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
   </script>
 
 
-  <script>
-    window.addEventListener('message', (event) => {
-      if (event.origin !== window.location.origin) return;
-      const d = event.data;
-      if (!d || d.type !== 'PAIPAIGOU_DO_IMPORT' || !Array.isArray(d.items) || d.items.length === 0) return;
-      if (d.mode === 'template') {
-        if (typeof window.__paipaiImportCustomTmplItems === 'function') {
-          window.__paipaiImportCustomTmplItems(d.items);
-        }
-      } else {
-        if (typeof window.__paipaiImportBackupText === 'function') {
-          window.__paipaiImportBackupText(d.items[0].text || '');
-        }
-      }
-    });
-  </script>
 
 </body>
 </html>

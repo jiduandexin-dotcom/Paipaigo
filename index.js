@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.2.8';
+const APP_VERSION = '2.2.9';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -135,110 +135,6 @@ async function getActiveCharacterInfo() {
 }
 
 
-let importModalEl = null;
-let currentImportMode = 'backup';
-
-function ensureImportModal() {
-    if (importModalEl) return importModalEl;
-
-    importModalEl = document.createElement('div');
-    importModalEl.id = 'paipaigou-import-modal';
-    importModalEl.className = 'paipaigou-hidden';
-    importModalEl.innerHTML = `
-        <div id="paipaigou-import-dialog">
-            <div class="paipaigou-imp-head">
-                <span class="paipaigou-imp-title" id="paipaigou-imp-title">导入文件</span>
-                <button type="button" id="paipaigou-imp-close" title="关闭" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
-            </div>
-            <div class="paipaigou-pick-box">
-                <span class="paipaigou-pick-sub" id="paipaigou-pick-sub">点击下方系统原生「选择文件」按钮</span>
-                <input type="file" id="paipaigou-top-file-input" />
-            </div>
-            <div class="paipaigou-imp-paste-box">
-                <textarea id="paipaigou-imp-textarea" placeholder="或者直接把备份 JSON / 模板 HTML 粘贴到这里导入..."></textarea>
-                <button type="button" id="paipaigou-imp-paste-btn">粘贴导入</button>
-            </div>
-        </div>
-    `;
-
-    document.body.appendChild(importModalEl);
-
-    const closeImp = () => {
-        importModalEl.classList.add('paipaigou-hidden');
-        const ta = importModalEl.querySelector('#paipaigou-imp-textarea');
-        if (ta) ta.value = '';
-    };
-
-    importModalEl.querySelector('#paipaigou-imp-close').addEventListener('click', closeImp);
-    importModalEl.addEventListener('click', (e) => {
-        if (e.target === importModalEl) closeImp();
-    });
-
-    const fileInput = importModalEl.querySelector('#paipaigou-top-file-input');
-    fileInput.addEventListener('change', async () => {
-        const files = Array.from(fileInput.files || []);
-        fileInput.value = '';
-        if (!files.length) return;
-        const items = [];
-        for (const f of files) {
-            try {
-                const text = await new Promise((resolve, reject) => {
-                    const r = new FileReader();
-                    r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
-                    r.onerror = () => reject(r.error || new Error('读取失败'));
-                    r.readAsText(f);
-                });
-                items.push({ name: f.name || 'file', text });
-            } catch (err) {
-                console.warn('读取文件失败:', f?.name, err);
-            }
-        }
-        closeImp();
-        if (items.length && iframeEl?.contentWindow) {
-            iframeEl.contentWindow.postMessage({
-                type: 'PAIPAIGOU_DO_IMPORT',
-                mode: currentImportMode,
-                items
-            }, window.location.origin);
-        }
-    });
-
-    importModalEl.querySelector('#paipaigou-imp-paste-btn').addEventListener('click', () => {
-        const ta = importModalEl.querySelector('#paipaigou-imp-textarea');
-        const txt = (ta?.value || '').trim();
-        if (!txt) return;
-        const fname = currentImportMode === 'template' ? '粘贴模板.html' : 'backup.json';
-        closeImp();
-        if (iframeEl?.contentWindow) {
-            iframeEl.contentWindow.postMessage({
-                type: 'PAIPAIGOU_DO_IMPORT',
-                mode: currentImportMode,
-                items: [{ name: fname, text: txt }]
-            }, window.location.origin);
-        }
-    });
-
-    return importModalEl;
-}
-
-function openImportModal(mode) {
-    ensureImportModal();
-    applyHostTheme(importModalEl);
-    currentImportMode = mode === 'template' ? 'template' : 'backup';
-    const titleEl = importModalEl.querySelector('#paipaigou-imp-title');
-    const subEl = importModalEl.querySelector('#paipaigou-pick-sub');
-    const fileInput = importModalEl.querySelector('#paipaigou-top-file-input');
-    if (currentImportMode === 'template') {
-        if (titleEl) titleEl.textContent = '导入自定义模板';
-        if (subEl) subEl.textContent = '支持多选 .html / .txt / .json 模板文件';
-        if (fileInput) fileInput.multiple = true;
-    } else {
-        if (titleEl) titleEl.textContent = '导入全站备份';
-        if (subEl) subEl.textContent = '请选择排排狗导出的 .json 备份文件';
-        if (fileInput) fileInput.multiple = false;
-    }
-    importModalEl.classList.remove('paipaigou-hidden');
-}
 
 let modalEl = null;
 let iframeEl = null;
@@ -1103,8 +999,6 @@ window.addEventListener('message', (event) => {
         }
     } else if (d.type === 'PAIPAIGOU_SAVE_STATE' && d.state && typeof d.state === 'object') {
         persistAppStateToHost(d.state);
-    } else if (d.type === 'PAIPAIGOU_OPEN_IMPORT_SHEET') {
-        openImportModal(d.mode || 'backup');
     } else if (d.type === 'PAIPAIGOU_CLOSE_MODAL') {
         closeModal();
     } else if (d.type === 'PAIPAIGOU_RELOAD_APP') {
