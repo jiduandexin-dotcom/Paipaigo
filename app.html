@@ -12008,7 +12008,23 @@ const thQModal = gid('thQuoteModal');
       const currentQQ = localStorage.getItem('paipaigou_qq_login');
       if (!currentQQ) return showToast('未检测到登录状态，无法拉取');
 
-      if (!confirm('确定要从云端恢复数据吗？当前设备上的未保存设置和字体将被云端数据覆盖。')) return;
+      const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+      const MAX_WEEKLY_RESTORES = 3;
+      const quotaKey = `paipaigou_cloud_restore_quota_${currentQQ}`;
+      const nowTs = Date.now();
+      let restoreLogs = [];
+      try {
+        restoreLogs = JSON.parse(localStorage.getItem(quotaKey) || '[]').filter(t => typeof t === 'number' && (nowTs - t) < WEEK_MS);
+      } catch (e) { restoreLogs = []; }
+
+      if (restoreLogs.length >= MAX_WEEKLY_RESTORES) {
+        const nextAvail = new Date(Math.min(...restoreLogs) + WEEK_MS);
+        const dateTip = `${nextAvail.getMonth() + 1}月${nextAvail.getDate()}日`;
+        return showToast(`7天内最多恢复${MAX_WEEKLY_RESTORES}次，${dateTip}后重置；平时请用顶栏本地导入导出`);
+      }
+
+      const leftCount = MAX_WEEKLY_RESTORES - restoreLogs.length;
+      if (!confirm(`确定要从云端恢复数据吗？（当前账号 7 天内剩余 ${leftCount}/${MAX_WEEKLY_RESTORES} 次，平时迁移建议优先使用顶栏本地导入导出）`)) return;
 
       const btn = gid('cloudDownloadBtn');
       const origText = btn.innerHTML;
@@ -12081,6 +12097,8 @@ const thQModal = gid('thQuoteModal');
           }
         }
 
+        restoreLogs.push(Date.now());
+        try { localStorage.setItem(quotaKey, JSON.stringify(restoreLogs)); } catch (e) {}
         showToast('云端数据同步成功！页面即将刷新');
         setTimeout(() => location.reload(), 800);
       } catch (err) {
@@ -12106,7 +12124,9 @@ const thQModal = gid('thQuoteModal');
         mockupPresets: JSON.parse(localStorage.getItem('snapshot_mockup_presets') || '{}'),
         bookPresets: JSON.parse(localStorage.getItem('snapshot_book_presets') || '{}'),
         ao3Presets: JSON.parse(localStorage.getItem('snapshot_ao3_presets') || '{}'),
-        cssPresets: JSON.parse(localStorage.getItem('snapshot_effect_css_presets') || '{}')
+        cssPresets: JSON.parse(localStorage.getItem('snapshot_effect_css_presets') || '{}'),
+        textPresets: JSON.parse(localStorage.getItem('snapshot_text_presets') || '{}'),
+        customGroups: JSON.parse(localStorage.getItem('snapshot_custom_groups') || '[]')
       };
       const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
       const dateStr = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
