@@ -11141,14 +11141,10 @@ const thQModal = gid('thQuoteModal');
     };
 
     gid('customTmplImportTriggerBtn')?.addEventListener('click', () => {
-      try {
-        if (window.parent && window.parent !== window && typeof window.parent.__paipaigouPickFiles === 'function') {
-          window.parent.__paipaigouPickFiles({ multiple: true }, (items) => {
-            if (items && items.length > 0) window.__paipaiImportCustomTmplItems(items);
-          });
-          return;
-        }
-      } catch (e) {}
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'PAIPAIGOU_OPEN_IMPORT_SHEET', mode: 'template' }, window.location.origin);
+        return;
+      }
       gid('customTmplUpload')?.click();
     });
 
@@ -12236,14 +12232,10 @@ const thQModal = gid('thQuoteModal');
     };
 
     gid('importDataTriggerBtn')?.addEventListener('click', () => {
-      try {
-        if (window.parent && window.parent !== window && typeof window.parent.__paipaigouPickFiles === 'function') {
-          window.parent.__paipaigouPickFiles({ multiple: false }, (items) => {
-            if (items && items[0]) window.__paipaiImportBackupText(items[0].text);
-          });
-          return;
-        }
-      } catch (e) {}
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'PAIPAIGOU_OPEN_IMPORT_SHEET', mode: 'backup' }, window.location.origin);
+        return;
+      }
       gid('importDataInput')?.click();
     });
 
@@ -14193,6 +14185,24 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
         });
       }, { passive: true });
     })();
+  </script>
+
+
+  <script>
+    window.addEventListener('message', (event) => {
+      if (event.origin !== window.location.origin) return;
+      const d = event.data;
+      if (!d || d.type !== 'PAIPAIGOU_DO_IMPORT' || !Array.isArray(d.items) || d.items.length === 0) return;
+      if (d.mode === 'template') {
+        if (typeof window.__paipaiImportCustomTmplItems === 'function') {
+          window.__paipaiImportCustomTmplItems(d.items);
+        }
+      } else {
+        if (typeof window.__paipaiImportBackupText === 'function') {
+          window.__paipaiImportBackupText(d.items[0].text || '');
+        }
+      }
+    });
   </script>
 
 </body>
