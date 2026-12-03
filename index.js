@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.3.2';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -280,6 +280,7 @@ function ensureImageSaveModal() {
     imgModalEl = document.createElement('div');
     imgModalEl.id = 'paipaigou-img-modal';
     imgModalEl.className = 'paipaigou-hidden';
+    imgModalEl.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;width:100vw;height:100dvh;z-index:2147483645;display:none;align-items:center;justify-content:center;';
     imgModalEl.innerHTML = `
         <div id="paipaigou-img-dialog">
             <div class="paipaigou-img-head">
@@ -332,11 +333,13 @@ function ensureImageSaveModal() {
         btn.addEventListener('click', () => requestReexportFromApp(currentExportRatio, btn.dataset.fmt));
     });
 
-    imgModalEl.querySelector('#paipaigou-img-close').addEventListener('click', () => {
+    const hideImgModal = () => {
         imgModalEl.classList.add('paipaigou-hidden');
-    });
+        imgModalEl.style.display = 'none';
+    };
+    imgModalEl.querySelector('#paipaigou-img-close').addEventListener('click', hideImgModal);
     imgModalEl.addEventListener('click', (e) => {
-        if (e.target === imgModalEl) imgModalEl.classList.add('paipaigou-hidden');
+        if (e.target === imgModalEl) hideImgModal();
     });
 
     imgModalEl.querySelector('#paipaigou-img-share').addEventListener('click', () => {
@@ -394,7 +397,9 @@ function showImageSaveModal(dataUrl, fileName, ratio, format) {
     const shareBtn = imgModalEl.querySelector('#paipaigou-img-share');
     const canShareFile = !!(fileObj && navigator.canShare && navigator.canShare({ files: [fileObj] }));
     if (shareBtn) shareBtn.style.display = canShareFile ? '' : 'none';
+    if (!document.body.contains(imgModalEl)) document.body.appendChild(imgModalEl);
     imgModalEl.classList.remove('paipaigou-hidden');
+    imgModalEl.style.display = 'flex';
 }
 
 function triggerParentDownload(url, fileName) {

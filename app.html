@@ -10520,9 +10520,10 @@ const thQModal = gid('thQuoteModal');
         if (!isDragging) return;
         const dx = clientX - dragStartX;
         const dy = clientY - dragStartY;
-        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
           hasMoved = true;
         }
+        if (!hasMoved) return;
         let newLeft = initialLeft + dx;
         let newTop = initialTop + dy;
         
@@ -10538,11 +10539,13 @@ const thQModal = gid('thQuoteModal');
       const onDragEnd = () => {
         if (!isDragging) return;
         isDragging = false;
-        floatBtn.classList.add('transition-all'); 
-        const rect = floatBtn.getBoundingClientRect();
-        state.floatX = rect.left;
-        state.floatY = rect.top;
-        saveState();
+        floatBtn.classList.add('transition-all');
+        if (hasMoved) {
+          const rect = floatBtn.getBoundingClientRect();
+          state.floatX = rect.left;
+          state.floatY = rect.top;
+          saveState();
+        }
       };
 
       floatBtn.addEventListener('mousedown', (e) => {
@@ -10607,9 +10610,11 @@ const thQModal = gid('thQuoteModal');
       const btn = gid('exportBtn'); 
       if(!card || !btn) return;
       
+      if (btn.disabled) return;
       const orig = btn.innerHTML; 
       btn.innerHTML = `<i class="ph-bold ph-spinner animate-spin"></i> 正在生成...`; 
       btn.disabled = true;
+      if (typeof showToast === 'function') showToast('正在生成图片，请稍候...');
       
       const prevTrans = card.style.transition;
       card.style.transition = 'none';
@@ -10705,6 +10710,7 @@ const thQModal = gid('thQuoteModal');
         const exportOptions = { 
             pixelRatio: safeRatio, 
             quality: 0.95,
+            cacheBust: false,
             backgroundColor: exportFmt === 'jpeg' ? '#ffffff' : 'rgba(0, 0, 0, 0)', 
             style: { margin: '0', background: exportFmt === 'jpeg' ? '#ffffff' : 'transparent' },
             skipFonts: false,
@@ -10717,12 +10723,9 @@ const thQModal = gid('thQuoteModal');
 
         const runExport = async () => {
           try {
-            if (isMobileExport) {
-              // 移动端先用 0.5x 极低内存预热图片资源缓存，再一次正式导出，不闪退也不漏图
-              await captureOnce({ ...exportOptions, pixelRatio: 0.5 }).catch(() => {});
-            } else {
-              await captureOnce(exportOptions);
-            }
+            // 先做一次低倍率预热把图片和字体刷进 SVG 缓存，等一帧解码后再正式出图，保证第一次点就完整不漏图
+            await captureOnce({ ...exportOptions, pixelRatio: isMobileExport ? 0.5 : 1 }).catch(() => {});
+            await new Promise(r => setTimeout(r, 120));
             return await captureOnce(exportOptions);
           } catch (fontOrMemErr) {
             console.warn('完整字体高倍导出异常，尝试兼容模式重绘:', fontOrMemErr);

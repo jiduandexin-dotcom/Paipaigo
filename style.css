@@ -257,16 +257,23 @@
     --img-accent: #8b7e81;
     --img-accent-text: #ffffff;
 
-    position: fixed;
-    inset: 0;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    min-height: 100vh !important;
     z-index: 2147483645 !important;
-    background: rgba(18, 15, 17, 0.72);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: max(14px, env(safe-area-inset-top, 14px)) 14px max(14px, env(safe-area-inset-bottom, 14px)) 14px;
-    box-sizing: border-box;
+    background: rgba(18, 15, 17, 0.76) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: max(14px, env(safe-area-inset-top, 14px)) 14px max(14px, env(safe-area-inset-bottom, 14px)) 14px !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
 }
 
 #paipaigou-img-modal.paipaigou-dark {
@@ -283,16 +290,19 @@
 }
 
 #paipaigou-img-dialog {
-    width: 100%;
-    max-width: 430px;
-    max-height: 88dvh;
-    background: var(--img-card-bg);
-    border: 1px solid var(--img-border);
-    border-radius: 20px;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+    width: calc(100vw - 28px) !important;
+    max-width: 430px !important;
+    max-height: 86dvh !important;
+    height: auto !important;
+    min-height: 220px !important;
+    background: var(--img-card-bg) !important;
+    border: 1px solid var(--img-border) !important;
+    border-radius: 20px !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: column !important;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42) !important;
+    box-sizing: border-box !important;
 }
 
 .paipaigou-img-head {
