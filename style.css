@@ -537,44 +537,41 @@
     cursor: pointer;
 }
 
-.paipaigou-pick-label {
-    position: relative;
-    overflow: hidden;
+.paipaigou-pick-box {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 20px 14px;
+    gap: 8px;
+    padding: 14px;
     border-radius: 14px;
-    border: 1.5px dashed var(--imp-accent);
+    border: 1px solid var(--imp-border);
     background: var(--imp-soft);
-    color: var(--imp-text);
-    cursor: pointer;
-    text-align: center;
-    user-select: none;
-}
-
-.paipaigou-pick-label input[type="file"] {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0.001;
-    font-size: 40px;
-    cursor: pointer;
-}
-
-.paipaigou-pick-main {
-    font-size: 13.5px;
-    font-weight: 700;
-    pointer-events: none;
 }
 
 .paipaigou-pick-sub {
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--imp-muted);
-    pointer-events: none;
+}
+
+#paipaigou-top-file-input {
+    display: block;
+    width: 100%;
+    font-size: 12.5px;
+    color: var(--imp-text);
+    cursor: pointer;
+    outline: none;
+}
+
+#paipaigou-top-file-input::file-selector-button,
+#paipaigou-top-file-input::-webkit-file-upload-button {
+    border: none;
+    border-radius: 999px;
+    background: var(--imp-accent);
+    color: var(--imp-accent-text);
+    padding: 8px 14px;
+    margin-right: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
 }
 
 .paipaigou-imp-paste-box {

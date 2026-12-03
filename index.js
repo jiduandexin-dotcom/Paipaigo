@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.2.7';
+const APP_VERSION = '2.2.8';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -150,12 +150,10 @@ function ensureImportModal() {
                 <span class="paipaigou-imp-title" id="paipaigou-imp-title">导入文件</span>
                 <button type="button" id="paipaigou-imp-close" title="关闭" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
             </div>
-            <label class="paipaigou-pick-label" id="paipaigou-pick-label">
-                <i class="fa-solid fa-folder-open" style="font-size:22px;opacity:0.75;pointer-events:none;"></i>
-                <span class="paipaigou-pick-main">点这里打开手机/电脑文件选择</span>
-                <span class="paipaigou-pick-sub" id="paipaigou-pick-sub">支持 .json 备份文件</span>
+            <div class="paipaigou-pick-box">
+                <span class="paipaigou-pick-sub" id="paipaigou-pick-sub">点击下方系统原生「选择文件」按钮</span>
                 <input type="file" id="paipaigou-top-file-input" />
-            </label>
+            </div>
             <div class="paipaigou-imp-paste-box">
                 <textarea id="paipaigou-imp-textarea" placeholder="或者直接把备份 JSON / 模板 HTML 粘贴到这里导入..."></textarea>
                 <button type="button" id="paipaigou-imp-paste-btn">粘贴导入</button>
