@@ -8,16 +8,8 @@
     flex-direction: column;
     align-items: stretch;
     justify-content: stretch;
-    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px) 0;
+    padding: 0;
     box-sizing: border-box;
-}
-
-#paipaigou-st-modal.paipaigou-android {
-    padding-top: max(env(safe-area-inset-top, 0px), 28px);
-}
-
-#paipaigou-st-modal.paipaigou-true-fs {
-    padding-top: env(safe-area-inset-top, 0px);
 }
 
 #paipaigou-st-modal.paipaigou-hidden,
