@@ -1,0 +1,12 @@
+{
+    "display_name": "排排狗",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "dependencies": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "PaiPaiGou",
+    "version": "2.2.0",
+    "auto_update": true
+}
