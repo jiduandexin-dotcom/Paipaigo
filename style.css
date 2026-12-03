@@ -13,7 +13,7 @@
     flex-direction: column !important;
     align-items: stretch !important;
     justify-content: stretch !important;
-    padding: 0 !important;
+    padding: env(safe-area-inset-top, 0px) 0 0 0 !important;
     margin: 0 !important;
     box-sizing: border-box !important;
 }

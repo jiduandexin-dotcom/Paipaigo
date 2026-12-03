@@ -13826,8 +13826,12 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
           selector: '#importDataTriggerBtn',
           tag: '顶栏本地备份',
           title: '导入导出全站本地备份',
-          desc: '关闭设置后，顶栏向下箭头可导入全站备份 .json 文件，向上箭头可导出全部数据与配方。',
-          prepare: closeGlobalSettingsIfOpen
+          desc: '顶栏向下箭头可导入全站备份 .json 文件，向上箭头可导出全部数据与配方。',
+          prepare: () => {
+            closeGlobalSettingsIfOpen();
+            const hdr = document.querySelector('body > header');
+            if (hdr) hdr.classList.remove('ppg-header-hidden');
+          }
         }
       ];
 
@@ -13933,10 +13937,10 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
           }
           if (target && isElementVisible(target)) {
             const cs = window.getComputedStyle(target);
-            if (cs.position !== 'fixed') {
+            if (cs.position !== 'fixed' && !target.closest('header')) {
               try { target.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
             }
-            setTimeout(() => positionSpotlight(target, step.tag), 100);
+            setTimeout(() => positionSpotlight(target, step.tag), 280);
           } else {
             positionSpotlight(null, step.tag);
           }

@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.3.3';
+const APP_VERSION = '2.3.4';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -152,7 +152,7 @@ function ensureModal() {
     modalEl = document.createElement('div');
     modalEl.id = 'paipaigou-st-modal';
     modalEl.className = /Android/i.test(navigator.userAgent) ? 'paipaigou-hidden paipaigou-android' : 'paipaigou-hidden';
-    modalEl.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;z-index:2147483640;background:#ffffff;padding:0;margin:0;box-sizing:border-box;';
+    modalEl.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;z-index:2147483640;background:#ffffff;padding:env(safe-area-inset-top, 0px) 0 0 0;margin:0;box-sizing:border-box;';
     modalEl.innerHTML = `
         <div id="paipaigou-st-dialog" style="width:100%;height:100%;display:flex;flex-direction:column;background:#ffffff;">
             <iframe id="paipaigou-st-iframe" allow="clipboard-read; clipboard-write" style="width:100%;height:100%;flex:1;border:none;background:#ffffff;"></iframe>
