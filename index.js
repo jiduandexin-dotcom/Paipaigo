@@ -1,11 +1,11 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.2.3';
+const APP_VERSION = '2.2.4';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
-    'https://raw.githubusercontent.com/Ctl56/paipaigou-st-extension/main/manifest.json',
-    'https://cdn.jsdelivr.net/gh/Ctl56/paipaigou-st-extension@main/manifest.json',
-    'https://raw.githubusercontent.com/Ctl56/paipaigou-st-extension/master/manifest.json'
+    'https://raw.githubusercontent.com/jiduandexin-dotcom/Paipaigo/main/manifest.json',
+    'https://cdn.jsdelivr.net/gh/jiduandexin-dotcom/Paipaigo@main/manifest.json',
+    'https://raw.githubusercontent.com/jiduandexin-dotcom/Paipaigo/master/manifest.json'
 ];
 const PENDING_IMPORT_KEY = 'paipaigou_pending_import';
 
@@ -784,7 +784,7 @@ async function checkExtensionUpdate(statusEl, updateNowBtn, checkBtn) {
         // 1. 优先查 GitHub Contents API（实时无 5 分钟 CDN 缓存）
         try {
             const apiRes = await fetchWithTimeout(
-                'https://api.github.com/repos/Ctl56/paipaigou-st-extension/contents/manifest.json?t=' + Date.now(),
+                'https://api.github.com/repos/jiduandexin-dotcom/Paipaigo/contents/manifest.json?t=' + Date.now(),
                 4500
             );
             if (apiRes.ok) {
