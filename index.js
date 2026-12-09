@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.3.6';
+const APP_VERSION = '2.3.7';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -456,7 +456,8 @@ function ensureFloatBar() {
     floatBarEl.id = 'paipaigou-float-bar';
     floatBarEl.className = 'paipaigou-hidden';
     floatBarEl.innerHTML = `
-        <div class="paipaigou-float-head">
+        <div class="paipaigou-float-head" title="按住此处可拖动浮条位置">
+            <span class="paipaigou-float-grip" aria-hidden="true">⋮⋮</span>
             <span class="paipaigou-float-preview" id="paipaigou-float-preview"></span>
             <button type="button" class="paipaigou-float-close" id="paipaigou-float-close" title="关闭">✕</button>
         </div>
@@ -476,6 +477,7 @@ function ensureFloatBar() {
     (document.documentElement || document.body).appendChild(floatBarEl);
 
     floatBarEl.querySelector('#paipaigou-float-close').addEventListener('click', hideFloatBar);
+    bindFloatBarMove(floatBarEl);
 
     floatBarEl.querySelector('#paipaigou-collect-btn').addEventListener('click', () => {
         if (!pendingSelection.text) return;
@@ -629,6 +631,94 @@ function updateFloatBarUI() {
     bindDragReorder(listEl);
 }
 
+const FLOAT_BAR_POS_KEY = 'paipaigou_float_bar_pos';
+
+function applySavedFloatBarPos(el) {
+    if (!el) return;
+    try {
+        const raw = localStorage.getItem(FLOAT_BAR_POS_KEY);
+        if (!raw) return;
+        const pos = JSON.parse(raw);
+        if (typeof pos?.left !== 'number' || typeof pos?.top !== 'number') return;
+        const rect = el.getBoundingClientRect();
+        const w = rect.width || Math.min(window.innerWidth * 0.92, 460);
+        const h = rect.height || 88;
+        const maxL = Math.max(8, window.innerWidth - w - 8);
+        const maxT = Math.max(8, window.innerHeight - h - 8);
+        const left = Math.min(Math.max(8, pos.left), maxL);
+        const top = Math.min(Math.max(8, pos.top), maxT);
+        el.style.setProperty('left', left + 'px', 'important');
+        el.style.setProperty('top', top + 'px', 'important');
+        el.style.setProperty('bottom', 'auto', 'important');
+        el.style.setProperty('transform', 'none', 'important');
+    } catch (e) {}
+}
+
+function bindFloatBarMove(el) {
+    if (!el || el.dataset.moveBound) return;
+    el.dataset.moveBound = '1';
+    const head = el.querySelector('.paipaigou-float-head');
+    if (!head) return;
+
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+    let pid = null;
+
+    const onDown = (e) => {
+        if (e.target.closest('button')) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        const rect = el.getBoundingClientRect();
+        dragging = true;
+        pid = e.pointerId;
+        startX = e.clientX;
+        startY = e.clientY;
+        origLeft = rect.left;
+        origTop = rect.top;
+        el.classList.add('paipaigou-float-dragging');
+        el.style.setProperty('left', origLeft + 'px', 'important');
+        el.style.setProperty('top', origTop + 'px', 'important');
+        el.style.setProperty('bottom', 'auto', 'important');
+        el.style.setProperty('transform', 'none', 'important');
+        try { head.setPointerCapture(pid); } catch (err) {}
+    };
+
+    const onMove = (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        const rect = el.getBoundingClientRect();
+        const maxL = Math.max(8, window.innerWidth - rect.width - 8);
+        const maxT = Math.max(8, window.innerHeight - rect.height - 8);
+        const nextL = Math.min(Math.max(8, origLeft + dx), maxL);
+        const nextT = Math.min(Math.max(8, origTop + dy), maxT);
+        el.style.setProperty('left', nextL + 'px', 'important');
+        el.style.setProperty('top', nextT + 'px', 'important');
+    };
+
+    const onUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        el.classList.remove('paipaigou-float-dragging');
+        try { if (pid !== null) head.releasePointerCapture(pid); } catch (err) {}
+        pid = null;
+        try {
+            const rect = el.getBoundingClientRect();
+            localStorage.setItem(FLOAT_BAR_POS_KEY, JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) }));
+        } catch (err) {}
+    };
+
+    head.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('resize', () => {
+        if (!el.classList.contains('paipaigou-hidden')) applySavedFloatBarPos(el);
+    });
+}
+
 function showFloatBar(text, authorName = '') {
     if (!text || !text.trim()) return;
     try {
@@ -643,6 +733,7 @@ function showFloatBar(text, authorName = '') {
         floatBarEl.style.setProperty('visibility', 'visible', 'important');
         floatBarEl.style.setProperty('opacity', '1', 'important');
         floatBarEl.style.setProperty('pointer-events', 'auto', 'important');
+        applySavedFloatBarPos(floatBarEl);
     } catch (err) {
         console.error('[排排狗] 显示浮条失败:', err);
     }
@@ -1048,29 +1139,31 @@ function mountSettingsPanel() {
 
     const wrapper = document.createElement('div');
     wrapper.id = 'paipaigou-st-settings';
-    wrapper.className = 'inline-drawer';
+    wrapper.className = 'paipaigou-settings';
     wrapper.innerHTML = `
-        <div class="inline-drawer-toggle inline-drawer-header">
-            <b>排排狗</b>
-            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
-        </div>
-        <div class="inline-drawer-content">
-            <div style="display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;">
-                <button type="button" id="paipaigou-open-btn" class="menu_button" style="width:100%;min-width:100%;white-space:nowrap;display:flex;align-items:center;justify-content:center;box-sizing:border-box;">打开排排狗工作台</button>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
-                    <label for="paipaigou-trigger-mode" style="font-size: 13px; white-space: nowrap; flex-shrink: 0;">快捷召唤</label>
-                    <select id="paipaigou-trigger-mode" class="text_pole" style="flex: 1; min-width: 0; margin: 0;">
-                        <option value="double_tap">双击段落</option>
-                        <option value="triple_tap">三击段落</option>
-                        <option value="long_press">长按整段</option>
-                        <option value="selection_only">仅划选文字</option>
-                    </select>
+        <div class="inline-drawer">
+            <div class="inline-drawer-toggle inline-drawer-header">
+                <b>排排狗</b>
+                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+            </div>
+            <div class="inline-drawer-content">
+                <div style="display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;">
+                    <button type="button" id="paipaigou-open-btn" class="menu_button" style="width:100%;min-width:100%;white-space:nowrap;display:flex;align-items:center;justify-content:center;box-sizing:border-box;">打开排排狗工作台</button>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                        <label for="paipaigou-trigger-mode" style="font-size: 13px; white-space: nowrap; flex-shrink: 0;">快捷召唤</label>
+                        <select id="paipaigou-trigger-mode" class="text_pole" style="flex: 1; min-width: 0; margin: 0;">
+                            <option value="double_tap">双击段落</option>
+                            <option value="triple_tap">三击段落</option>
+                            <option value="long_press">长按整段</option>
+                            <option value="selection_only">仅划选文字</option>
+                        </select>
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                        <button type="button" id="paipaigou-check-update-btn" class="menu_button" style="flex:1;">检查更新</button>
+                        <button type="button" id="paipaigou-do-update-btn" class="menu_button" style="flex:1; display:none;">立即更新</button>
+                    </div>
+                    <div id="paipaigou-update-status" style="font-size: 11px; opacity: 0.75;">当前版本 v${APP_VERSION}</div>
                 </div>
-                <div style="display: flex; gap: 8px; align-items: center;">
-                    <button type="button" id="paipaigou-check-update-btn" class="menu_button" style="flex:1;">检查更新</button>
-                    <button type="button" id="paipaigou-do-update-btn" class="menu_button" style="flex:1; display:none;">立即更新</button>
-                </div>
-                <div id="paipaigou-update-status" style="font-size: 11px; opacity: 0.75;">当前版本 v${APP_VERSION}</div>
             </div>
         </div>
     `;

@@ -157,12 +157,41 @@
     --ppg-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
 }
 
+#paipaigou-float-bar,
+#paipaigou-float-bar *,
+#paipaigou-img-modal,
+#paipaigou-img-modal * {
+    text-shadow: none !important;
+}
+
+#paipaigou-float-bar.paipaigou-float-dragging {
+    transition: none !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+}
+
 .paipaigou-float-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     font-size: 11.5px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.paipaigou-float-head:active {
+    cursor: grabbing;
+}
+
+.paipaigou-float-grip {
+    color: var(--ppg-muted);
+    font-size: 12px;
+    opacity: 0.65;
+    flex-shrink: 0;
+    line-height: 1;
 }
 
 .paipaigou-float-preview {
