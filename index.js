@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.3.4';
+const APP_VERSION = '2.3.6';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -140,27 +140,37 @@ async function getActiveCharacterInfo() {
 let modalEl = null;
 let iframeEl = null;
 let iframeLoaded = false;
+let appReady = false;
+let fallbackCloseTimer = null;
 let floatBarEl = null;
 let imgModalEl = null;
 let pendingSelection = { text: '', authorName: '' };
 let collectedSegments = [];
 let lastExportImage = { dataUrl: '', fileName: '' };
 
+function setFallbackCloseVisible(show) {
+    const btn = modalEl?.querySelector('#paipaigou-fallback-close');
+    if (btn) btn.classList.toggle('show', !!show);
+}
+
 function ensureModal() {
-    if (modalEl && document.body.contains(modalEl)) return modalEl;
+    const hostRoot = document.documentElement || document.body;
+    if (modalEl && hostRoot.contains(modalEl)) return modalEl;
 
     modalEl = document.createElement('div');
     modalEl.id = 'paipaigou-st-modal';
     modalEl.className = /Android/i.test(navigator.userAgent) ? 'paipaigou-hidden paipaigou-android' : 'paipaigou-hidden';
-    modalEl.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;z-index:2147483640;background:#ffffff;padding:env(safe-area-inset-top, 0px) 0 0 0;margin:0;box-sizing:border-box;';
+    modalEl.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;width:100%;min-width:100vw;height:auto;min-height:100vh;min-height:100dvh;z-index:2147483640;background:#ffffff;display:none;flex-direction:column;padding:env(safe-area-inset-top, 0px) 0 0 0;margin:0;box-sizing:border-box;overflow:hidden;';
     modalEl.innerHTML = `
-        <div id="paipaigou-st-dialog" style="width:100%;height:100%;display:flex;flex-direction:column;background:#ffffff;">
-            <iframe id="paipaigou-st-iframe" allow="clipboard-read; clipboard-write" style="width:100%;height:100%;flex:1;border:none;background:#ffffff;"></iframe>
+        <button type="button" id="paipaigou-fallback-close" title="关闭" aria-label="关闭">✕</button>
+        <div id="paipaigou-st-dialog" style="width:100%;flex:1 1 0%;min-height:0;display:flex;flex-direction:column;background:#ffffff;">
+            <iframe id="paipaigou-st-iframe" allow="clipboard-read; clipboard-write" style="width:100%;flex:1 1 0%;min-height:0;height:100%;display:block;border:none;background:#ffffff;"></iframe>
         </div>
     `;
 
-    document.body.appendChild(modalEl);
+    hostRoot.appendChild(modalEl);
     iframeEl = modalEl.querySelector('#paipaigou-st-iframe');
+    modalEl.querySelector('#paipaigou-fallback-close')?.addEventListener('click', closeModal);
     iframeEl.addEventListener('load', () => {
         iframeLoaded = true;
         const savedAppState = getBestSavedAppState();
@@ -201,19 +211,35 @@ function openModal(payload = null) {
         }
         if (!iframeEl.getAttribute('src')) {
             iframeLoaded = false;
+            appReady = false;
             iframeEl.src = APP_URL;
         }
         modalEl.classList.remove('paipaigou-hidden');
-        modalEl.style.display = 'flex';
+        modalEl.style.setProperty('display', 'flex', 'important');
+        modalEl.style.setProperty('visibility', 'visible', 'important');
+        modalEl.style.setProperty('opacity', '1', 'important');
+        modalEl.style.setProperty('pointer-events', 'auto', 'important');
+        clearTimeout(fallbackCloseTimer);
+        if (!appReady) {
+            fallbackCloseTimer = setTimeout(() => {
+                if (!appReady && modalEl && !modalEl.classList.contains('paipaigou-hidden')) {
+                    setFallbackCloseVisible(true);
+                }
+            }, 1200);
+        } else {
+            setFallbackCloseVisible(false);
+        }
     } catch (err) {
         console.error('[排排狗] 打开工作台失败:', err);
     }
 }
 
 function closeModal() {
+    clearTimeout(fallbackCloseTimer);
+    setFallbackCloseVisible(false);
     if (modalEl) {
         modalEl.classList.add('paipaigou-hidden');
-        modalEl.style.display = 'none';
+        modalEl.style.setProperty('display', 'none', 'important');
     }
 }
 
@@ -317,7 +343,7 @@ function ensureImageSaveModal() {
         </div>
     `;
 
-    document.body.appendChild(imgModalEl);
+    (document.documentElement || document.body).appendChild(imgModalEl);
 
     const previewImg = imgModalEl.querySelector('#paipaigou-img-preview');
     if (previewImg) {
@@ -335,7 +361,7 @@ function ensureImageSaveModal() {
 
     const hideImgModal = () => {
         imgModalEl.classList.add('paipaigou-hidden');
-        imgModalEl.style.display = 'none';
+        imgModalEl.style.setProperty('display', 'none', 'important');
     };
     imgModalEl.querySelector('#paipaigou-img-close').addEventListener('click', hideImgModal);
     imgModalEl.addEventListener('click', (e) => {
@@ -397,9 +423,12 @@ function showImageSaveModal(dataUrl, fileName, ratio, format) {
     const shareBtn = imgModalEl.querySelector('#paipaigou-img-share');
     const canShareFile = !!(fileObj && navigator.canShare && navigator.canShare({ files: [fileObj] }));
     if (shareBtn) shareBtn.style.display = canShareFile ? '' : 'none';
-    if (!document.body.contains(imgModalEl)) document.body.appendChild(imgModalEl);
+    const imgHost = document.documentElement || document.body;
+    if (!imgHost.contains(imgModalEl)) imgHost.appendChild(imgModalEl);
     imgModalEl.classList.remove('paipaigou-hidden');
-    imgModalEl.style.display = 'flex';
+    imgModalEl.style.setProperty('display', 'flex', 'important');
+    imgModalEl.style.setProperty('visibility', 'visible', 'important');
+    imgModalEl.style.setProperty('opacity', '1', 'important');
 }
 
 function triggerParentDownload(url, fileName) {
@@ -444,7 +473,7 @@ function ensureFloatBar() {
         </div>
     `;
 
-    document.body.appendChild(floatBarEl);
+    (document.documentElement || document.body).appendChild(floatBarEl);
 
     floatBarEl.querySelector('#paipaigou-float-close').addEventListener('click', hideFloatBar);
 
@@ -605,11 +634,15 @@ function showFloatBar(text, authorName = '') {
     try {
         pendingSelection = { text: text.trim(), authorName };
         ensureFloatBar();
-        if (!document.body.contains(floatBarEl)) document.body.appendChild(floatBarEl);
+        const fbHost = document.documentElement || document.body;
+        if (!fbHost.contains(floatBarEl)) fbHost.appendChild(floatBarEl);
         updateFloatBarUI();
         applyHostTheme(floatBarEl);
         floatBarEl.classList.remove('paipaigou-hidden');
-        floatBarEl.style.display = 'flex';
+        floatBarEl.style.setProperty('display', 'flex', 'important');
+        floatBarEl.style.setProperty('visibility', 'visible', 'important');
+        floatBarEl.style.setProperty('opacity', '1', 'important');
+        floatBarEl.style.setProperty('pointer-events', 'auto', 'important');
     } catch (err) {
         console.error('[排排狗] 显示浮条失败:', err);
     }
@@ -618,7 +651,7 @@ function showFloatBar(text, authorName = '') {
 function hideFloatBar() {
     if (floatBarEl) {
         floatBarEl.classList.add('paipaigou-hidden');
-        floatBarEl.style.display = 'none';
+        floatBarEl.style.setProperty('display', 'none', 'important');
     }
 }
 
@@ -663,6 +696,15 @@ function bindChatSelectionAndDoubleTap() {
     if (document.documentElement.dataset.paipaiChatBound) return;
     document.documentElement.dataset.paipaiChatBound = '1';
 
+    const getMesTextFromTarget = (node) => {
+        const el = node?.nodeType === 1 ? node : node?.parentElement;
+        if (!el || !el.closest) return null;
+        if (el.closest('button, a, input, textarea, select, summary, .mes_buttons, .swipe_left, .swipe_right, #paipaigou-float-bar, #paipaigou-st-modal, #paipaigou-img-modal')) {
+            return null;
+        }
+        return el.closest('#chat .mes_text, .mes_text');
+    };
+
     let selTimer = null;
     const checkSelection = () => {
         clearTimeout(selTimer);
@@ -683,87 +725,158 @@ function bindChatSelectionAndDoubleTap() {
         checkSelection();
     });
     document.addEventListener('mouseup', (e) => {
-        if (e.target?.closest?.('#chat .mes_text, .mes_text')) checkSelection();
-    });
+        if (getMesTextFromTarget(e.target)) checkSelection();
+    }, true);
     document.addEventListener('touchend', (e) => {
-        if (e.target?.closest?.('#chat .mes_text, .mes_text')) checkSelection();
-    }, { passive: true });
+        if (getMesTextFromTarget(e.target)) checkSelection();
+    }, { passive: true, capture: true });
 
     const triggerParagraph = (targetEl) => {
-        const mesTextEl = targetEl?.closest?.('#chat .mes_text, .mes_text');
+        const mesTextEl = getMesTextFromTarget(targetEl);
         if (!mesTextEl) return;
-        const blockEl = targetEl.closest('.mes_text p, .mes_text li, .mes_text blockquote');
+        const el = targetEl.nodeType === 1 ? targetEl : targetEl.parentElement;
+        const blockEl = el?.closest?.('.mes_text p, .mes_text li, .mes_text blockquote');
         const text = (blockEl ? blockEl.innerText : mesTextEl.innerText || '').trim();
         if (!text) return;
         try { window.getSelection()?.removeAllRanges(); } catch (e) {}
-        showFloatBar(text, getMessageAuthorFromNode(targetEl));
+        showFloatBar(text, getMessageAuthorFromNode(el));
     };
 
     const isBarOpen = () => !!(floatBarEl && !floatBarEl.classList.contains('paipaigou-hidden'));
 
+    let lastTouchTriggerAt = 0;
+
     document.addEventListener('dblclick', (e) => {
-        if (!e.target?.closest?.('#chat .mes_text, .mes_text')) return;
+        if (Date.now() - lastTouchTriggerAt < 500) return;
+        if (!getMesTextFromTarget(e.target)) return;
         if (getTriggerMode() === 'double_tap' || isBarOpen()) {
             triggerParagraph(e.target);
         }
-    });
+    }, true);
 
+    // PC/桌面端三击支持（捕获阶段，避免主题阻止冒泡）
+    let clickCount = 0;
+    let lastClickAt = 0;
+    let lastClickMes = null;
+    document.addEventListener('click', (e) => {
+        if (Date.now() - lastTouchTriggerAt < 500) return;
+        if (getTriggerMode() !== 'triple_tap' || isBarOpen()) return;
+        const mesTextEl = getMesTextFromTarget(e.target);
+        if (!mesTextEl) return;
+        const now = Date.now();
+        if (lastClickMes === mesTextEl && now - lastClickAt < 420) {
+            clickCount++;
+        } else {
+            clickCount = 1;
+        }
+        lastClickAt = now;
+        lastClickMes = mesTextEl;
+        if (clickCount >= 3) {
+            triggerParagraph(e.target);
+            clickCount = 0;
+            lastClickAt = 0;
+            lastClickMes = null;
+        }
+    }, true);
+
+    // 移动端双击 / 三击：按同一 .mes_text + 64px 邻近判定，避免主题内嵌 span/q 导致 target 不一致
     let tapCount = 0;
     let lastTap = 0;
-    let lastTarget = null;
+    let lastTapMes = null;
+    let lastTapX = 0;
+    let lastTapY = 0;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchMoved = false;
+
+    let lpTimer = null;
+    let lpMoved = false;
+
+    document.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) {
+            clearTimeout(lpTimer);
+            return;
+        }
+        const t = e.touches[0];
+        touchStartX = t.clientX;
+        touchStartY = t.clientY;
+        touchMoved = false;
+        lpMoved = false;
+
+        if (getTriggerMode() === 'long_press' && getMesTextFromTarget(e.target)) {
+            const target = e.target;
+            clearTimeout(lpTimer);
+            lpTimer = setTimeout(() => {
+                if (lpMoved) return;
+                const sel = window.getSelection();
+                if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+                lastTouchTriggerAt = Date.now();
+                triggerParagraph(target);
+            }, 500);
+        }
+    }, { passive: true, capture: true });
+
+    document.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) {
+            const t = e.touches[0];
+            if (Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 16) {
+                touchMoved = true;
+                lpMoved = true;
+                clearTimeout(lpTimer);
+            }
+        }
+    }, { passive: true, capture: true });
+
+    document.addEventListener('touchcancel', () => {
+        touchMoved = true;
+        lpMoved = true;
+        clearTimeout(lpTimer);
+    }, { passive: true, capture: true });
+
     document.addEventListener('touchend', (e) => {
-        if (!e.target?.closest?.('#chat .mes_text, .mes_text')) return;
+        clearTimeout(lpTimer);
+        if (touchMoved) return;
+        const mesTextEl = getMesTextFromTarget(e.target);
+        if (!mesTextEl) return;
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed && sel.toString().trim()) return;
 
         const mode = getTriggerMode();
+        if (mode === 'selection_only' && !isBarOpen()) return;
+        if (mode === 'long_press' && !isBarOpen()) return;
+
+        const ct = e.changedTouches && e.changedTouches[0];
+        const cx = ct ? ct.clientX : touchStartX;
+        const cy = ct ? ct.clientY : touchStartY;
         const now = Date.now();
-        if (lastTarget === e.target && now - lastTap < 380 && now - lastTap > 0) {
+        const isNear = Math.hypot(cx - lastTapX, cy - lastTapY) <= 64;
+
+        if (lastTapMes === mesTextEl && isNear && now - lastTap < 420 && now - lastTap > 0) {
             tapCount++;
         } else {
             tapCount = 1;
         }
         lastTap = now;
-        lastTarget = e.target;
+        lastTapMes = mesTextEl;
+        lastTapX = cx;
+        lastTapY = cy;
 
         if (mode === 'triple_tap' && !isBarOpen()) {
             if (tapCount >= 3) {
-                e.preventDefault();
+                lastTouchTriggerAt = now;
                 triggerParagraph(e.target);
                 tapCount = 0;
                 lastTap = 0;
-                lastTarget = null;
+                lastTapMes = null;
             }
         } else if ((mode === 'double_tap' || isBarOpen()) && tapCount >= 2) {
-            e.preventDefault();
+            lastTouchTriggerAt = now;
             triggerParagraph(e.target);
             tapCount = 0;
             lastTap = 0;
-            lastTarget = null;
+            lastTapMes = null;
         }
-    });
-
-    let lpTimer = null;
-    let lpMoved = false;
-    document.addEventListener('touchstart', (e) => {
-        if (getTriggerMode() !== 'long_press') return;
-        if (e.touches.length !== 1 || !e.target?.closest?.('#chat .mes_text, .mes_text')) return;
-        lpMoved = false;
-        const target = e.target;
-        clearTimeout(lpTimer);
-        lpTimer = setTimeout(() => {
-            if (lpMoved) return;
-            const sel = window.getSelection();
-            if (sel && !sel.isCollapsed && sel.toString().trim()) return;
-            triggerParagraph(target);
-        }, 500);
-    }, { passive: true });
-    document.addEventListener('touchmove', () => {
-        lpMoved = true;
-        clearTimeout(lpTimer);
-    }, { passive: true });
-    document.addEventListener('touchend', () => clearTimeout(lpTimer), { passive: true });
-    document.addEventListener('touchcancel', () => clearTimeout(lpTimer), { passive: true });
+    }, { passive: true, capture: true });
 }
 
 function getFolderNameFromUrl() {
@@ -927,7 +1040,10 @@ async function performExtensionUpdate(statusEl) {
 
 function mountSettingsPanel() {
     if (document.getElementById('paipaigou-st-settings')) return;
-    const container = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
+    const c2 = document.getElementById('extensions_settings2');
+    const c1 = document.getElementById('extensions_settings');
+    const isVisible = (el) => el && getComputedStyle(el).display !== 'none';
+    const container = (isVisible(c2) ? c2 : (isVisible(c1) ? c1 : (c2 || c1)));
     if (!container) return;
 
     const wrapper = document.createElement('div');
@@ -976,7 +1092,8 @@ function mountSettingsPanel() {
 
 function mountExtensionsMenuButton() {
     const menu = document.getElementById('extensionsMenu');
-    if (!menu || document.getElementById('paipaigou-wand-btn')) return;
+    if (!menu) return;
+    if (menu.querySelector('#paipaigou-wand-btn')) return;
 
     const item = document.createElement('div');
     item.id = 'paipaigou-wand-btn';
@@ -986,7 +1103,11 @@ function mountExtensionsMenuButton() {
         <div class="fa-solid fa-paw extensionsMenuExtensionButton"></div>
         <span>排排狗</span>
     `;
-    item.addEventListener('click', () => {
+    let lastFired = 0;
+    const handleActivate = (e) => {
+        const now = Date.now();
+        if (now - lastFired < 350) return;
+        lastFired = now;
         const sel = window.getSelection();
         const text = sel ? sel.toString().trim() : '';
         if (text) {
@@ -995,7 +1116,9 @@ function mountExtensionsMenuButton() {
         } else {
             openModal();
         }
-    });
+    };
+    item.addEventListener('pointerup', handleActivate);
+    item.addEventListener('click', handleActivate);
     menu.appendChild(item);
 }
 
@@ -1035,11 +1158,16 @@ window.addEventListener('message', (event) => {
         }
     } else if (d.type === 'PAIPAIGOU_SAVE_STATE' && d.state && typeof d.state === 'object') {
         persistAppStateToHost(d.state);
+    } else if (d.type === 'PAIPAIGOU_APP_READY') {
+        appReady = true;
+        clearTimeout(fallbackCloseTimer);
+        setFallbackCloseVisible(false);
     } else if (d.type === 'PAIPAIGOU_CLOSE_MODAL') {
         closeModal();
     } else if (d.type === 'PAIPAIGOU_RELOAD_APP') {
         if (iframeEl) {
             iframeLoaded = false;
+            appReady = false;
             iframeEl.src = new URL('./app.html?v=' + Date.now(), import.meta.url).href;
         }
     } else if (d.type === 'PAIPAIGOU_REQUEST_CHAR') {
@@ -1055,11 +1183,26 @@ window.addEventListener('message', (event) => {
     }
 });
 
+function bindResilientMountWatchers() {
+    if (document.documentElement.dataset.paipaiMountWatched) return;
+    document.documentElement.dataset.paipaiMountWatched = '1';
+    document.addEventListener('click', (e) => {
+        const t = e.target?.closest?.('#extensionsMenuButton, #extensions-settings-button');
+        if (t) {
+            setTimeout(() => {
+                mountExtensionsMenuButton();
+                mountSettingsPanel();
+            }, 30);
+        }
+    }, true);
+}
+
 function initPaipaiExtension() {
     mountSettingsPanel();
     mountExtensionsMenuButton();
     registerSlashCommand();
     bindChatSelectionAndDoubleTap();
+    bindResilientMountWatchers();
 }
 
 jQuery(async () => {
@@ -1069,6 +1212,12 @@ jQuery(async () => {
         context?.eventSource?.on?.(context.event_types.APP_READY, initPaipaiExtension);
     } catch (e) {}
     setTimeout(initPaipaiExtension, 1500);
+});
+
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modalEl && !modalEl.classList.contains('paipaigou-hidden')) {
+        closeModal();
+    }
 });
 
 window.addEventListener('pagehide', () => {

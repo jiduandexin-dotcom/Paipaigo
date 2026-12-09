@@ -14085,6 +14085,10 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
         }
       });
 
+      if (window.parent && window.parent !== window) {
+        try { window.parent.postMessage({ type: 'PAIPAIGOU_APP_READY' }, window.location.origin); } catch (e) {}
+      }
+
       document.getElementById('syncStCharBtn')?.addEventListener('click', () => {
         if (window.parent && window.parent !== window) {
           window.parent.postMessage({ type: 'PAIPAIGOU_REQUEST_CHAR' }, window.location.origin);

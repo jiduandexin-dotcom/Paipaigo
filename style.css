@@ -6,7 +6,11 @@
     right: 0 !important;
     bottom: 0 !important;
     width: 100% !important;
-    height: 100% !important;
+    min-width: 100vw !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    max-height: none !important;
     z-index: 2147483640 !important;
     background: #ffffff !important;
     display: flex !important;
@@ -16,6 +20,7 @@
     padding: env(safe-area-inset-top, 0px) 0 0 0 !important;
     margin: 0 !important;
     box-sizing: border-box !important;
+    overflow: hidden !important;
 }
 
 #paipaigou-st-modal::before {
@@ -37,24 +42,61 @@
 }
 
 #paipaigou-st-dialog {
-    width: 100%;
-    max-width: 100%;
-    height: 100%;
-    flex: 1;
-    background: #ffffff;
-    border-radius: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    box-shadow: none;
-    border: none;
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    background: #ffffff !important;
+    border-radius: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: column !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
 }
 
 #paipaigou-st-iframe {
-    width: 100%;
-    flex: 1;
-    border: none;
-    background: #ffffff;
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    max-height: none !important;
+    display: block !important;
+    border: none !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+#paipaigou-fallback-close {
+    position: fixed !important;
+    top: calc(env(safe-area-inset-top, 0px) + 10px) !important;
+    right: 12px !important;
+    z-index: 2147483642 !important;
+    width: 32px !important;
+    height: 32px !important;
+    border-radius: 999px !important;
+    border: 1px solid #e2d9dc !important;
+    background: rgba(255, 255, 255, 0.92) !important;
+    color: #5a5052 !important;
+    font-size: 15px !important;
+    line-height: 1 !important;
+    display: none !important;
+    align-items: center !important;
+    justify-content: center !important;
+    cursor: pointer !important;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08) !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+
+#paipaigou-fallback-close.show {
+    display: flex !important;
 }
 
 /* ===== 选句与攒句浮条（自适应酒馆深浅色 + 紧凑按钮） ===== */
@@ -72,24 +114,32 @@
     --ppg-accent-text: #ffffff;
     --ppg-shadow: 0 10px 28px rgba(45, 36, 39, 0.18);
 
-    position: fixed;
-    left: 50%;
-    bottom: 70px;
-    transform: translateX(-50%);
+    position: fixed !important;
+    top: auto !important;
+    right: auto !important;
+    left: 50% !important;
+    bottom: max(70px, calc(env(safe-area-inset-bottom, 0px) + 56px)) !important;
+    transform: translateX(-50%) !important;
     z-index: 2147483635 !important;
-    width: min(92vw, 460px);
-    background: var(--ppg-bg);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--ppg-border);
-    border-radius: 16px;
-    box-shadow: var(--ppg-shadow);
-    padding: 9px 11px;
-    color: var(--ppg-text);
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
+    width: min(92vw, 460px) !important;
+    max-width: 96vw !important;
+    height: auto !important;
+    background: var(--ppg-bg) !important;
+    backdrop-filter: blur(14px) !important;
+    -webkit-backdrop-filter: blur(14px) !important;
+    border: 1px solid var(--ppg-border) !important;
+    border-radius: 16px !important;
+    box-shadow: var(--ppg-shadow) !important;
+    padding: 9px 11px !important;
+    margin: 0 !important;
+    color: var(--ppg-text) !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 7px !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
 }
 
 #paipaigou-float-bar.paipaigou-dark {
@@ -502,4 +552,13 @@
 #paipaigou-st-settings #paipaigou-check-update-btn,
 #paipaigou-st-settings #paipaigou-do-update-btn {
     white-space: nowrap !important;
+}
+
+#paipaigou-wand-btn {
+    display: flex !important;
+    align-items: center !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    cursor: pointer !important;
 }
