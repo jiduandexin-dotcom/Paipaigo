@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.3.11';
+const APP_VERSION = '2.3.13';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -787,187 +787,253 @@ function bindChatSelectionAndDoubleTap() {
     if (document.documentElement.dataset.paipaiChatBound) return;
     document.documentElement.dataset.paipaiChatBound = '1';
 
-    const getMesTextFromTarget = (node) => {
+    const INTERACTIVE_SEL = 'button, a, input, textarea, select, summary, .mes_buttons, .extraMesButtons, .mes_edit_buttons, .swipe_left, .swipe_right, .avatar, .ch_name, .name_text, #paipaigou-float-bar, #paipaigou-st-modal, #paipaigou-img-modal';
+
+    const getMesTextFromTarget = (node, hostMesEl = null) => {
         const el = node?.nodeType === 1 ? node : node?.parentElement;
         if (!el || !el.closest) return null;
-        if (el.closest('button, a, input, textarea, select, summary, .mes_buttons, .swipe_left, .swipe_right, #paipaigou-float-bar, #paipaigou-st-modal, #paipaigou-img-modal')) {
-            return null;
+        if (el.closest(INTERACTIVE_SEL)) return null;
+        if (hostMesEl) {
+            return el.closest('p, li, blockquote, div, section, article, body') || el;
         }
-        return el.closest('#chat .mes_text, .mes_text');
-    };
-
-    let selTimer = null;
-    const checkSelection = () => {
-        clearTimeout(selTimer);
-        selTimer = setTimeout(() => {
-            const sel = window.getSelection();
-            if (!sel || sel.isCollapsed) return;
-            const text = sel.toString().trim();
-            if (!text) return;
-            const anchorEl = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
-            if (!anchorEl?.closest?.('#chat .mes_text, .mes_text')) return;
-            showFloatBar(text, getMessageAuthorFromNode(anchorEl));
-        }, 120);
-    };
-
-    document.addEventListener('selectionchange', () => {
-        const sel = window.getSelection();
-        if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
-        checkSelection();
-    });
-    document.addEventListener('mouseup', (e) => {
-        if (getMesTextFromTarget(e.target)) checkSelection();
-    }, true);
-    document.addEventListener('touchend', (e) => {
-        if (getMesTextFromTarget(e.target)) checkSelection();
-    }, { passive: true, capture: true });
-
-    const triggerParagraph = (targetEl) => {
-        const mesTextEl = getMesTextFromTarget(targetEl);
-        if (!mesTextEl) return;
-        const el = targetEl.nodeType === 1 ? targetEl : targetEl.parentElement;
-        const blockEl = el?.closest?.('.mes_text p, .mes_text li, .mes_text blockquote');
-        const text = (blockEl ? blockEl.innerText : mesTextEl.innerText || '').trim();
-        if (!text) return;
-        try { window.getSelection()?.removeAllRanges(); } catch (e) {}
-        showFloatBar(text, getMessageAuthorFromNode(el));
+        const direct = el.closest('#chat .mes_text, .mes_text');
+        if (direct) return direct;
+        const mes = el.closest('#chat .mes, .mes');
+        if (mes) {
+            return mes.querySelector('.mes_text') || mes.querySelector('.mes_block') || null;
+        }
+        return null;
     };
 
     const isBarOpen = () => !!(floatBarEl && !floatBarEl.classList.contains('paipaigou-hidden'));
 
-    let lastTouchTriggerAt = 0;
+    const attachToDoc = (doc, hostMesEl = null) => {
+        if (!doc || !doc.documentElement || doc.documentElement.dataset.paipaiDocBound) return;
+        doc.documentElement.dataset.paipaiDocBound = '1';
+        const win = doc.defaultView || window;
 
-    document.addEventListener('dblclick', (e) => {
-        if (Date.now() - lastTouchTriggerAt < 500) return;
-        if (!getMesTextFromTarget(e.target)) return;
-        if (getTriggerMode() === 'double_tap' || isBarOpen()) {
-            triggerParagraph(e.target);
-        }
-    }, true);
+        let selTimer = null;
+        const checkSelection = () => {
+            clearTimeout(selTimer);
+            selTimer = setTimeout(() => {
+                const sel = win.getSelection ? win.getSelection() : null;
+                if (!sel || sel.isCollapsed) return;
+                const text = sel.toString().trim();
+                if (!text) return;
+                const anchorEl = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
+                if (!hostMesEl && !anchorEl?.closest?.('#chat .mes_text, .mes_text, #chat .mes, .mes')) return;
+                showFloatBar(text, getMessageAuthorFromNode(hostMesEl || anchorEl));
+            }, 120);
+        };
 
-    // PC/桌面端三击支持（捕获阶段，避免主题阻止冒泡）
-    let clickCount = 0;
-    let lastClickAt = 0;
-    let lastClickMes = null;
-    document.addEventListener('click', (e) => {
-        if (Date.now() - lastTouchTriggerAt < 500) return;
-        if (getTriggerMode() !== 'triple_tap' || isBarOpen()) return;
-        const mesTextEl = getMesTextFromTarget(e.target);
-        if (!mesTextEl) return;
-        const now = Date.now();
-        if (lastClickMes === mesTextEl && now - lastClickAt < 420) {
-            clickCount++;
-        } else {
-            clickCount = 1;
-        }
-        lastClickAt = now;
-        lastClickMes = mesTextEl;
-        if (clickCount >= 3) {
-            triggerParagraph(e.target);
-            clickCount = 0;
-            lastClickAt = 0;
-            lastClickMes = null;
-        }
-    }, true);
+        doc.addEventListener('selectionchange', () => {
+            const sel = win.getSelection ? win.getSelection() : null;
+            if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+            checkSelection();
+        });
+        doc.addEventListener('mouseup', (e) => {
+            if (getMesTextFromTarget(e.target, hostMesEl)) checkSelection();
+        }, true);
+        doc.addEventListener('touchend', (e) => {
+            if (getMesTextFromTarget(e.target, hostMesEl)) checkSelection();
+        }, { passive: true, capture: true });
 
-    // 移动端双击 / 三击：按同一 .mes_text + 64px 邻近判定，避免主题内嵌 span/q 导致 target 不一致
-    let tapCount = 0;
-    let lastTap = 0;
-    let lastTapMes = null;
-    let lastTapX = 0;
-    let lastTapY = 0;
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let touchMoved = false;
+        const triggerParagraph = (targetEl) => {
+            const mesTextEl = getMesTextFromTarget(targetEl, hostMesEl);
+            if (!mesTextEl) return;
+            const el = targetEl.nodeType === 1 ? targetEl : targetEl.parentElement;
+            const blockEl = hostMesEl
+                ? el?.closest?.('p, li, blockquote, div')
+                : el?.closest?.('.mes_text p, .mes_text li, .mes_text blockquote');
+            const text = ((blockEl && blockEl.innerText?.trim()) ? blockEl.innerText : (mesTextEl.innerText || '')).trim();
+            if (!text) return;
+            try { win.getSelection?.()?.removeAllRanges(); } catch (e) {}
+            showFloatBar(text, getMessageAuthorFromNode(hostMesEl || el));
+        };
 
-    let lpTimer = null;
-    let lpMoved = false;
+        let lastTriggerAt = 0;
 
-    document.addEventListener('touchstart', (e) => {
-        if (e.touches.length !== 1) {
-            clearTimeout(lpTimer);
-            return;
-        }
-        const t = e.touches[0];
-        touchStartX = t.clientX;
-        touchStartY = t.clientY;
-        touchMoved = false;
-        lpMoved = false;
-
-        if (getTriggerMode() === 'long_press' && getMesTextFromTarget(e.target)) {
-            const target = e.target;
-            clearTimeout(lpTimer);
-            lpTimer = setTimeout(() => {
-                if (lpMoved) return;
-                const sel = window.getSelection();
-                if (sel && !sel.isCollapsed && sel.toString().trim()) return;
-                lastTouchTriggerAt = Date.now();
-                triggerParagraph(target);
-            }, 500);
-        }
-    }, { passive: true, capture: true });
-
-    document.addEventListener('touchmove', (e) => {
-        if (e.touches.length > 0) {
-            const t = e.touches[0];
-            if (Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 16) {
-                touchMoved = true;
-                lpMoved = true;
-                clearTimeout(lpTimer);
+        // 1. 原生 dblclick（捕获阶段）
+        doc.addEventListener('dblclick', (e) => {
+            if (Date.now() - lastTriggerAt < 480) return;
+            if (!getMesTextFromTarget(e.target, hostMesEl)) return;
+            if (getTriggerMode() === 'double_tap' || isBarOpen()) {
+                lastTriggerAt = Date.now();
+                triggerParagraph(e.target);
             }
-        }
-    }, { passive: true, capture: true });
+        }, true);
 
-    document.addEventListener('touchcancel', () => {
-        touchMoved = true;
-        lpMoved = true;
-        clearTimeout(lpTimer);
-    }, { passive: true, capture: true });
+        // 2. click 多击兜底（防止部分美化拦截 dblclick，同时支持 PC 双击/三击）
+        let clickCount = 0;
+        let lastClickAt = 0;
+        let lastClickMes = null;
+        let lastClickX = 0;
+        let lastClickY = 0;
+        doc.addEventListener('click', (e) => {
+            if (Date.now() - lastTriggerAt < 480) return;
+            const mode = getTriggerMode();
+            if ((mode === 'selection_only' || mode === 'long_press') && !isBarOpen()) return;
+            const mesTextEl = getMesTextFromTarget(e.target, hostMesEl);
+            if (!mesTextEl) return;
+            const now = Date.now();
+            const near = Math.hypot((e.clientX || 0) - lastClickX, (e.clientY || 0) - lastClickY) <= 64;
+            if (lastClickMes === mesTextEl && near && now - lastClickAt < 420 && now - lastClickAt > 0) {
+                clickCount++;
+            } else {
+                clickCount = 1;
+            }
+            lastClickAt = now;
+            lastClickMes = mesTextEl;
+            lastClickX = e.clientX || 0;
+            lastClickY = e.clientY || 0;
 
-    document.addEventListener('touchend', (e) => {
-        clearTimeout(lpTimer);
-        if (touchMoved) return;
-        const mesTextEl = getMesTextFromTarget(e.target);
-        if (!mesTextEl) return;
-        const sel = window.getSelection();
-        if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+            if (mode === 'triple_tap' && !isBarOpen()) {
+                if (clickCount >= 3) {
+                    lastTriggerAt = now;
+                    triggerParagraph(e.target);
+                    clickCount = 0;
+                    lastClickAt = 0;
+                    lastClickMes = null;
+                }
+            } else if ((mode === 'double_tap' || isBarOpen()) && clickCount >= 2) {
+                lastTriggerAt = now;
+                triggerParagraph(e.target);
+                clickCount = 0;
+                lastClickAt = 0;
+                lastClickMes = null;
+            }
+        }, true);
 
-        const mode = getTriggerMode();
-        if (mode === 'selection_only' && !isBarOpen()) return;
-        if (mode === 'long_press' && !isBarOpen()) return;
+        // 3. 移动端 touch 双击 / 三击 / 长按（不被残留选区阻断）
+        let tapCount = 0;
+        let lastTap = 0;
+        let lastTapMes = null;
+        let lastTapX = 0;
+        let lastTapY = 0;
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let touchMoved = false;
+        let lpTimer = null;
+        let lpMoved = false;
 
-        const ct = e.changedTouches && e.changedTouches[0];
-        const cx = ct ? ct.clientX : touchStartX;
-        const cy = ct ? ct.clientY : touchStartY;
-        const now = Date.now();
-        const isNear = Math.hypot(cx - lastTapX, cy - lastTapY) <= 64;
+        doc.addEventListener('touchstart', (e) => {
+            if (e.touches.length !== 1) {
+                clearTimeout(lpTimer);
+                return;
+            }
+            const t = e.touches[0];
+            touchStartX = t.clientX;
+            touchStartY = t.clientY;
+            touchMoved = false;
+            lpMoved = false;
 
-        if (lastTapMes === mesTextEl && isNear && now - lastTap < 420 && now - lastTap > 0) {
-            tapCount++;
-        } else {
-            tapCount = 1;
-        }
-        lastTap = now;
-        lastTapMes = mesTextEl;
-        lastTapX = cx;
-        lastTapY = cy;
+            if (getTriggerMode() === 'long_press' && getMesTextFromTarget(e.target, hostMesEl)) {
+                const target = e.target;
+                clearTimeout(lpTimer);
+                lpTimer = setTimeout(() => {
+                    if (lpMoved) return;
+                    lastTriggerAt = Date.now();
+                    triggerParagraph(target);
+                }, 500);
+            }
+        }, { passive: true, capture: true });
 
-        if (mode === 'triple_tap' && !isBarOpen()) {
-            if (tapCount >= 3) {
-                lastTouchTriggerAt = now;
+        doc.addEventListener('touchmove', (e) => {
+            if (e.touches.length > 0) {
+                const t = e.touches[0];
+                if (Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 16) {
+                    touchMoved = true;
+                    lpMoved = true;
+                    clearTimeout(lpTimer);
+                }
+            }
+        }, { passive: true, capture: true });
+
+        doc.addEventListener('touchcancel', () => {
+            touchMoved = true;
+            lpMoved = true;
+            clearTimeout(lpTimer);
+        }, { passive: true, capture: true });
+
+        doc.addEventListener('touchend', (e) => {
+            clearTimeout(lpTimer);
+            if (touchMoved) return;
+            const mesTextEl = getMesTextFromTarget(e.target, hostMesEl);
+            if (!mesTextEl) return;
+
+            const mode = getTriggerMode();
+            if (mode === 'selection_only' && !isBarOpen()) return;
+            if (mode === 'long_press' && !isBarOpen()) return;
+
+            const ct = e.changedTouches && e.changedTouches[0];
+            const cx = ct ? ct.clientX : touchStartX;
+            const cy = ct ? ct.clientY : touchStartY;
+            const now = Date.now();
+            const isNear = Math.hypot(cx - lastTapX, cy - lastTapY) <= 64;
+
+            if (lastTapMes === mesTextEl && isNear && now - lastTap < 420 && now - lastTap > 0) {
+                tapCount++;
+            } else {
+                tapCount = 1;
+            }
+            lastTap = now;
+            lastTapMes = mesTextEl;
+            lastTapX = cx;
+            lastTapY = cy;
+
+            if (mode === 'triple_tap' && !isBarOpen()) {
+                if (tapCount >= 3) {
+                    lastTriggerAt = now;
+                    triggerParagraph(e.target);
+                    tapCount = 0;
+                    lastTap = 0;
+                    lastTapMes = null;
+                }
+            } else if ((mode === 'double_tap' || isBarOpen()) && tapCount >= 2) {
+                lastTriggerAt = now;
                 triggerParagraph(e.target);
                 tapCount = 0;
                 lastTap = 0;
                 lastTapMes = null;
             }
-        } else if ((mode === 'double_tap' || isBarOpen()) && tapCount >= 2) {
-            lastTouchTriggerAt = now;
-            triggerParagraph(e.target);
-            tapCount = 0;
-            lastTap = 0;
-            lastTapMes = null;
+        }, { passive: true, capture: true });
+    };
+
+    // 绑定主文档
+    attachToDoc(document, null);
+
+    // 自动监听并绑定前端美化/酒馆助手在聊天消息里渲染的同源 iframe
+    const hookChatIframes = () => {
+        try {
+            document.querySelectorAll('#chat iframe').forEach((fr) => {
+                if (fr.id === 'paipaigou-st-iframe' || fr.dataset.paipaiHooked) return;
+                const hostMes = fr.closest('.mes');
+                const tryAttach = () => {
+                    try {
+                        if (fr.contentDocument && fr.contentDocument.documentElement) {
+                            attachToDoc(fr.contentDocument, hostMes);
+                        }
+                    } catch (e) {}
+                };
+                fr.dataset.paipaiHooked = '1';
+                fr.addEventListener('load', tryAttach);
+                tryAttach();
+            });
+        } catch (e) {}
+    };
+
+    hookChatIframes();
+    try {
+        const chatEl = document.getElementById('chat') || document.body;
+        if (chatEl && typeof MutationObserver !== 'undefined') {
+            let moTimer = null;
+            const mo = new MutationObserver(() => {
+                clearTimeout(moTimer);
+                moTimer = setTimeout(hookChatIframes, 250);
+            });
+            mo.observe(chatEl, { childList: true, subtree: true });
         }
-    }, { passive: true, capture: true });
+    } catch (e) {}
 }
 
 function getFolderNameFromUrl() {
@@ -1188,9 +1254,10 @@ function mountExtensionsMenuButton() {
     if (!menu) return;
     if (menu.querySelector('#paipaigou-wand-btn')) return;
 
+    const sibling = menu.querySelector('.list-group-item');
     const item = document.createElement('div');
     item.id = 'paipaigou-wand-btn';
-    item.className = 'list-group-item flex-container flexGap5 interactable';
+    item.className = sibling ? sibling.className : 'list-group-item flex-container flexGap5';
     item.tabIndex = 0;
     item.innerHTML = `
         <div class="fa-solid fa-paw extensionsMenuExtensionButton"></div>
