@@ -10711,6 +10711,7 @@ const thQModal = gid('thQuoteModal');
             pixelRatio: safeRatio, 
             quality: 0.95,
             cacheBust: false,
+            imagePlaceholder: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
             backgroundColor: exportFmt === 'jpeg' ? '#ffffff' : 'rgba(0, 0, 0, 0)', 
             style: { margin: '0', background: exportFmt === 'jpeg' ? '#ffffff' : 'transparent' },
             skipFonts: false,
@@ -10722,19 +10723,28 @@ const thQModal = gid('thQuoteModal');
           : htmlToImage.toPng(card, opts);
 
         const runExport = async () => {
+          const restoreExternal = await inlineExternalAssetsForExport(card);
           try {
-            // 先做一次低倍率预热把图片和字体刷进 SVG 缓存，等一帧解码后再正式出图，保证第一次点就完整不漏图
-            await captureOnce({ ...exportOptions, pixelRatio: isMobileExport ? 0.5 : 1 }).catch(() => {});
-            await new Promise(r => setTimeout(r, 120));
-            return await captureOnce(exportOptions);
-          } catch (fontOrMemErr) {
-            console.warn('完整字体高倍导出异常，尝试兼容模式重绘:', fontOrMemErr);
-            const fallbackOpts = {
-              ...exportOptions,
-              pixelRatio: Math.min(safeRatio, 2),
-              skipFonts: true
-            };
-            return await captureOnce(fallbackOpts);
+            try {
+              await captureOnce({ ...exportOptions, pixelRatio: isMobileExport ? 0.5 : 1 }).catch(() => {});
+              await new Promise(r => setTimeout(r, 120));
+              return await captureOnce(exportOptions);
+            } catch (err1) {
+              console.warn('首次导出受跨域缓存/网络影响，启用 cacheBust 重试:', err1);
+              try {
+                return await captureOnce({ ...exportOptions, cacheBust: true });
+              } catch (err2) {
+                console.warn('完整字体高倍导出异常，尝试兼容模式重绘:', err2);
+                return await captureOnce({
+                  ...exportOptions,
+                  cacheBust: true,
+                  pixelRatio: Math.min(safeRatio, 2),
+                  skipFonts: true
+                });
+              }
+            }
+          } finally {
+            restoreExternal();
           }
         };
 
@@ -10816,6 +10826,154 @@ const thQModal = gid('thQuoteModal');
       }, 150);
     });
  
+
+    // ===== 通用外链图片转内联（保留全部原图，彻底解决 postimg 等图床跨域导致导出报错或丢图） =====
+    window.__ppgInlineImgCache = window.__ppgInlineImgCache || {};
+
+    async function fetchExternalImageAsDataUrl(rawUrl) {
+      if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) return rawUrl;
+      if (window.__ppgInlineImgCache[rawUrl]) return window.__ppgInlineImgCache[rawUrl];
+
+      const fetchWithTimer = (u, opts = {}, ms = 4500) => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), ms);
+        return fetch(u, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(t));
+      };
+
+      const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+
+      const candidates = [
+        { url: rawUrl, opts: { mode: 'cors', cache: 'reload' } },
+        { url: 'https://wsrv.nl/?url=' + encodeURIComponent(rawUrl) + '&output=png', opts: { mode: 'cors' } },
+        { url: 'https://images.weserv.nl/?url=' + encodeURIComponent(rawUrl) + '&output=png', opts: { mode: 'cors' } },
+        { url: 'https://api.allorigins.win/raw?url=' + encodeURIComponent(rawUrl), opts: { mode: 'cors' } }
+      ];
+
+      for (const c of candidates) {
+        try {
+          const res = await fetchWithTimer(c.url, c.opts, 4500);
+          if (!res.ok) continue;
+          const blob = await res.blob();
+          if (!blob || blob.size < 32) continue;
+          const dataUrl = await blobToDataUrl(blob);
+          if (typeof dataUrl === 'string' && dataUrl.startsWith('data:')) {
+            window.__ppgInlineImgCache[rawUrl] = dataUrl;
+            return dataUrl;
+          }
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    async function inlineExternalAssetsForExport(cardEl) {
+      const restorers = [];
+      if (!cardEl) return () => {};
+
+      const extractHttpUrls = (str) => {
+        if (!str || typeof str !== 'string') return [];
+        const out = [];
+        const re = /url\(\s*['"]?(https?:\/\/[^'")\s]+)['"]?\s*\)/gi;
+        let m;
+        while ((m = re.exec(str)) !== null) out.push(m[1]);
+        return out;
+      };
+
+      const urlSet = new Set();
+
+      // 1. 收集当前卡片内所有可见 <img> 的外链 URL（含 X 底栏、AO3 Logo/Kudos、IG 配图等）
+      const imgs = Array.from(cardEl.querySelectorAll('img')).filter(img => {
+        const s = img.getAttribute('src') || '';
+        return /^https?:\/\//i.test(s) && !img.closest('.hidden');
+      });
+      imgs.forEach(img => urlSet.add(img.getAttribute('src')));
+
+      // 2. 收集当前卡片内所有元素计算样式与行内样式中的 mask-image / background-image 外链（含 X 5个图标、分享条、微博连体图标等）
+      const styledEls = [];
+      cardEl.querySelectorAll('*').forEach(el => {
+        if (el.closest('.hidden')) return;
+        const cs = getComputedStyle(el);
+        const maskVal = el.style.webkitMaskImage || el.style.maskImage || cs.webkitMaskImage || cs.maskImage || '';
+        const bgVal = el.style.backgroundImage || cs.backgroundImage || '';
+        const maskUrls = extractHttpUrls(maskVal);
+        const bgUrls = extractHttpUrls(bgVal);
+        if (maskUrls.length || bgUrls.length) {
+          maskUrls.forEach(u => urlSet.add(u));
+          bgUrls.forEach(u => urlSet.add(u));
+          styledEls.push({ el, maskVal, bgVal, maskUrls, bgUrls });
+        }
+      });
+
+      if (urlSet.size === 0) return () => {};
+
+      // 3. 并行把所有外链原图转成内存 dataURL（直连优先，跨域受限时自动走原图无损中转）
+      const urlMap = {};
+      await Promise.all(Array.from(urlSet).map(async (u) => {
+        const dataUrl = await fetchExternalImageAsDataUrl(u);
+        if (dataUrl) urlMap[u] = dataUrl;
+      }));
+
+      // 4. 临时替换 <img> src 为原图 dataURL
+      imgs.forEach(img => {
+        const orig = img.getAttribute('src');
+        if (orig && urlMap[orig]) {
+          img.setAttribute('src', urlMap[orig]);
+          restorers.push(() => img.setAttribute('src', orig));
+        }
+      });
+
+      // 5. 临时替换 mask-image / background-image 为原图 dataURL
+      styledEls.forEach(({ el, maskVal, bgVal, maskUrls, bgUrls }) => {
+        if (maskUrls.length) {
+          let nextMask = maskVal;
+          let changed = false;
+          maskUrls.forEach(u => {
+            if (urlMap[u]) {
+              nextMask = nextMask.split(u).join(urlMap[u]);
+              changed = true;
+            }
+          });
+          if (changed) {
+            const prevW = el.style.webkitMaskImage;
+            const prevM = el.style.maskImage;
+            el.style.setProperty('-webkit-mask-image', nextMask, 'important');
+            el.style.setProperty('mask-image', nextMask, 'important');
+            restorers.push(() => {
+              if (prevW) el.style.webkitMaskImage = prevW; else el.style.removeProperty('-webkit-mask-image');
+              if (prevM) el.style.maskImage = prevM; else el.style.removeProperty('mask-image');
+            });
+          }
+        }
+        if (bgUrls.length) {
+          let nextBg = bgVal;
+          let changed = false;
+          bgUrls.forEach(u => {
+            if (urlMap[u]) {
+              nextBg = nextBg.split(u).join(urlMap[u]);
+              changed = true;
+            }
+          });
+          if (changed) {
+            const prevBg = el.style.backgroundImage;
+            el.style.setProperty('background-image', nextBg, 'important');
+            restorers.push(() => {
+              if (prevBg) el.style.backgroundImage = prevBg; else el.style.removeProperty('background-image');
+            });
+          }
+        }
+      });
+
+      return () => {
+        for (let i = restorers.length - 1; i >= 0; i--) {
+          try { restorers[i](); } catch (e) {}
+        }
+      };
+    }
+
     function dL(dataUrl, f) { 
       const l = document.createElement('a'); 
       l.download = f; 
