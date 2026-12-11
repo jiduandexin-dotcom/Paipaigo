@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.3.13';
+const APP_VERSION = '2.4.0';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -306,7 +306,7 @@ function ensureImageSaveModal() {
     imgModalEl = document.createElement('div');
     imgModalEl.id = 'paipaigou-img-modal';
     imgModalEl.className = 'paipaigou-hidden';
-    imgModalEl.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;z-index:2147483645;display:none;align-items:center;justify-content:center;';
+    imgModalEl.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;width:100%;min-width:100vw;height:auto;min-height:100vh;min-height:100dvh;z-index:2147483645;display:none;align-items:center;justify-content:center;';
     imgModalEl.innerHTML = `
         <div id="paipaigou-img-dialog">
             <div class="paipaigou-img-head">
@@ -429,6 +429,46 @@ function showImageSaveModal(dataUrl, fileName, ratio, format) {
     imgModalEl.style.setProperty('display', 'flex', 'important');
     imgModalEl.style.setProperty('visibility', 'visible', 'important');
     imgModalEl.style.setProperty('opacity', '1', 'important');
+}
+
+const SAVE_MODAL_KEY = 'paipaigou_save_modal_enabled';
+
+function isSaveModalEnabled() {
+    try {
+        const ctx = SillyTavern.getContext();
+        const saved = ctx?.extensionSettings?.[MODULE_NAME]?.saveModalEnabled;
+        if (typeof saved === 'boolean') return saved;
+    } catch (e) {}
+    const ls = localStorage.getItem(SAVE_MODAL_KEY);
+    return ls === null ? true : ls !== '0';
+}
+
+function setSaveModalEnabled(enabled) {
+    const val = !!enabled;
+    try { localStorage.setItem(SAVE_MODAL_KEY, val ? '1' : '0'); } catch (e) {}
+    try {
+        const ctx = SillyTavern.getContext();
+        if (ctx && ctx.extensionSettings) {
+            if (!ctx.extensionSettings[MODULE_NAME]) ctx.extensionSettings[MODULE_NAME] = {};
+            ctx.extensionSettings[MODULE_NAME].saveModalEnabled = val;
+            if (typeof ctx.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
+        }
+    } catch (e) {}
+}
+
+function triggerNativeImageSave(dataUrl, fileName) {
+    const fname = fileName || 'paipaigou.jpg';
+    try {
+        const blob = dataUrlToBlob(dataUrl);
+        const fileObj = new File([blob], fname, { type: blob.type || 'image/jpeg' });
+        if (navigator.canShare && navigator.canShare({ files: [fileObj] })) {
+            navigator.share({ files: [fileObj], title: '排排狗分享' }).catch((e) => {
+                if (e && e.name !== 'AbortError') triggerParentDownload(dataUrl, fname);
+            });
+            return;
+        }
+    } catch (e) {}
+    triggerParentDownload(dataUrl, fname);
 }
 
 function triggerParentDownload(url, fileName) {
@@ -814,6 +854,7 @@ function bindChatSelectionAndDoubleTap() {
 
         let selTimer = null;
         const checkSelection = () => {
+            if (getTriggerMode() === 'disabled') return;
             clearTimeout(selTimer);
             selTimer = setTimeout(() => {
                 const sel = win.getSelection ? win.getSelection() : null;
@@ -855,6 +896,7 @@ function bindChatSelectionAndDoubleTap() {
 
         // 1. 原生 dblclick（捕获阶段）
         doc.addEventListener('dblclick', (e) => {
+            if (getTriggerMode() === 'disabled') return;
             if (Date.now() - lastTriggerAt < 480) return;
             if (!getMesTextFromTarget(e.target, hostMesEl)) return;
             if (getTriggerMode() === 'double_tap' || isBarOpen()) {
@@ -872,6 +914,7 @@ function bindChatSelectionAndDoubleTap() {
         doc.addEventListener('click', (e) => {
             if (Date.now() - lastTriggerAt < 480) return;
             const mode = getTriggerMode();
+            if (mode === 'disabled') return;
             if ((mode === 'selection_only' || mode === 'long_press') && !isBarOpen()) return;
             const mesTextEl = getMesTextFromTarget(e.target, hostMesEl);
             if (!mesTextEl) return;
@@ -962,6 +1005,7 @@ function bindChatSelectionAndDoubleTap() {
             if (!mesTextEl) return;
 
             const mode = getTriggerMode();
+            if (mode === 'disabled') return;
             if (mode === 'selection_only' && !isBarOpen()) return;
             if (mode === 'long_press' && !isBarOpen()) return;
 
@@ -1222,6 +1266,14 @@ function mountSettingsPanel() {
                             <option value="triple_tap">三击段落</option>
                             <option value="long_press">长按整段</option>
                             <option value="selection_only">仅划选文字</option>
+                            <option value="disabled">关闭</option>
+                        </select>
+                    </div>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                        <label for="paipaigou-save-modal-mode" style="font-size: 13px; white-space: nowrap; flex-shrink: 0;">保存弹窗</label>
+                        <select id="paipaigou-save-modal-mode" class="text_pole" style="flex: 1; min-width: 0; margin: 0;">
+                            <option value="on">开启</option>
+                            <option value="off">关闭</option>
                         </select>
                     </div>
                     <div style="display: flex; gap: 8px; align-items: center;">
@@ -1242,7 +1294,15 @@ function mountSettingsPanel() {
     const modeSel = wrapper.querySelector('#paipaigou-trigger-mode');
     if (modeSel) {
         modeSel.value = getTriggerMode();
-        modeSel.addEventListener('change', () => setTriggerMode(modeSel.value));
+        modeSel.addEventListener('change', () => {
+            setTriggerMode(modeSel.value);
+            if (modeSel.value === 'disabled') hideFloatBar();
+        });
+    }
+    const saveModalSel = wrapper.querySelector('#paipaigou-save-modal-mode');
+    if (saveModalSel) {
+        saveModalSel.value = isSaveModalEnabled() ? 'on' : 'off';
+        saveModalSel.addEventListener('change', () => setSaveModalEnabled(saveModalSel.value === 'on'));
     }
     wrapper.querySelector('#paipaigou-open-btn').addEventListener('click', () => openModal());
     checkBtn.addEventListener('click', () => checkExtensionUpdate(statusEl, updateNowBtn, checkBtn));
@@ -1305,7 +1365,11 @@ window.addEventListener('message', (event) => {
     const d = event.data;
     if (!d) return;
     if (d.type === 'PAIPAIGOU_EXPORT_IMAGE' && d.dataUrl) {
-        showImageSaveModal(d.dataUrl, d.fileName, d.ratio, d.format);
+        if (isSaveModalEnabled()) {
+            showImageSaveModal(d.dataUrl, d.fileName, d.ratio, d.format);
+        } else {
+            triggerNativeImageSave(d.dataUrl, d.fileName);
+        }
     } else if (d.type === 'PAIPAIGOU_DOWNLOAD_FILE' && d.dataUrl) {
         triggerParentDownload(d.dataUrl, d.fileName || 'export.txt');
     } else if (d.type === 'PAIPAIGOU_FULLSCREEN') {
@@ -1357,12 +1421,76 @@ function bindResilientMountWatchers() {
     }, true);
 }
 
+
+const CHANGELOG_VERSION_240 = '2.4.0';
+const CHANGELOG_SEEN_KEY = 'paipaigou_changelog_seen_ver';
+
+function hasSeenChangelog240() {
+    try {
+        if (localStorage.getItem(CHANGELOG_SEEN_KEY) === CHANGELOG_VERSION_240) return true;
+    } catch (e) {}
+    try {
+        const ctx = SillyTavern.getContext();
+        if (ctx?.extensionSettings?.[MODULE_NAME]?.changelogSeen === CHANGELOG_VERSION_240) return true;
+    } catch (e) {}
+    return false;
+}
+
+function markChangelog240Seen() {
+    try { localStorage.setItem(CHANGELOG_SEEN_KEY, CHANGELOG_VERSION_240); } catch (e) {}
+    try {
+        const ctx = SillyTavern.getContext();
+        if (ctx && ctx.extensionSettings) {
+            if (!ctx.extensionSettings[MODULE_NAME]) ctx.extensionSettings[MODULE_NAME] = {};
+            ctx.extensionSettings[MODULE_NAME].changelogSeen = CHANGELOG_VERSION_240;
+            if (typeof ctx.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
+        }
+    } catch (e) {}
+}
+
+function showOneTimeChangelog240() {
+    if (APP_VERSION !== CHANGELOG_VERSION_240) return;
+    if (hasSeenChangelog240()) return;
+    if (document.getElementById('paipaigou-changelog-modal')) return;
+
+    const el = document.createElement('div');
+    el.id = 'paipaigou-changelog-modal';
+    el.innerHTML = `
+        <div id="paipaigou-changelog-card">
+            <div class="paipaigou-cl-head">
+                <span class="paipaigou-cl-title">排排狗 v2.4.0 更新说明</span>
+                <button type="button" class="paipaigou-cl-close" id="paipaigou-cl-close" aria-label="关闭">✕</button>
+            </div>
+            <ul class="paipaigou-cl-list">
+                <li>1. 修复部分美化下召唤不出浮条、菜单颜色不一致和顶部白块卡死的问题</li>
+                <li>2. 浮条支持按住顶部自由拖动并记住位置，去掉了文字重影</li>
+                <li>3. 修复保存弹窗缩在顶部的问题，并修复模板导出卡住和丢图</li>
+                <li>4. 扩展设置里新增关闭保存弹窗和关闭快捷召唤浮条的选项</li>
+            </ul>
+            <div class="paipaigou-cl-foot">
+                <button type="button" id="paipaigou-cl-ok">知道了</button>
+            </div>
+        </div>
+    `;
+    applyHostTheme(el);
+    (document.documentElement || document.body).appendChild(el);
+    markChangelog240Seen();
+
+    const closeCl = () => el.remove();
+    el.querySelector('#paipaigou-cl-ok')?.addEventListener('click', closeCl);
+    el.querySelector('#paipaigou-cl-close')?.addEventListener('click', closeCl);
+    el.addEventListener('click', (e) => {
+        if (e.target === el) closeCl();
+    });
+}
+
 function initPaipaiExtension() {
     mountSettingsPanel();
     mountExtensionsMenuButton();
     registerSlashCommand();
     bindChatSelectionAndDoubleTap();
     bindResilientMountWatchers();
+    setTimeout(showOneTimeChangelog240, 600);
 }
 
 jQuery(async () => {

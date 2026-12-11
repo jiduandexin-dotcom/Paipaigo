@@ -359,8 +359,12 @@
     left: 0 !important;
     right: 0 !important;
     bottom: 0 !important;
-    width: 100vw !important;
-    height: 100% !important;
+    width: 100% !important;
+    min-width: 100vw !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    max-height: none !important;
     z-index: 2147483645 !important;
     background: rgba(18, 15, 17, 0.76) !important;
     display: flex !important;
@@ -386,6 +390,7 @@
 }
 
 #paipaigou-img-dialog {
+    margin: auto !important;
     width: calc(100vw - 28px) !important;
     max-width: 430px !important;
     max-height: 86dvh !important;
@@ -581,4 +586,127 @@
 #paipaigou-st-settings #paipaigou-check-update-btn,
 #paipaigou-st-settings #paipaigou-do-update-btn {
     white-space: nowrap !important;
+}
+
+/* ===== v2.4.0 单次更新说明弹窗 ===== */
+#paipaigou-changelog-modal {
+    --cl-bg: #ffffff;
+    --cl-border: #ebe4e6;
+    --cl-text: #453d3f;
+    --cl-muted: #766b6e;
+    --cl-item-bg: #f8f5f6;
+    --cl-accent: #8b7e81;
+    --cl-accent-text: #ffffff;
+
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    min-width: 100vw !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    z-index: 2147483646 !important;
+    background: rgba(18, 15, 17, 0.62) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: max(16px, env(safe-area-inset-top, 16px)) 16px max(16px, env(safe-area-inset-bottom, 16px)) 16px !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+}
+
+#paipaigou-changelog-modal,
+#paipaigou-changelog-modal * {
+    text-shadow: none !important;
+}
+
+#paipaigou-changelog-modal.paipaigou-dark {
+    --cl-bg: #221f21;
+    --cl-border: rgba(216, 205, 208, 0.16);
+    --cl-text: #f2ecee;
+    --cl-muted: #c2b7ba;
+    --cl-item-bg: rgba(255, 255, 255, 0.05);
+    --cl-accent: #b5a3a7;
+    --cl-accent-text: #1c191b;
+}
+
+#paipaigou-changelog-card {
+    width: calc(100vw - 32px) !important;
+    max-width: 360px !important;
+    margin: auto !important;
+    background: var(--cl-bg) !important;
+    border: 1px solid var(--cl-border) !important;
+    border-radius: 18px !important;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35) !important;
+    overflow: hidden !important;
+    color: var(--cl-text) !important;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif !important;
+}
+
+.paipaigou-cl-head {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: 14px 16px 10px !important;
+    border-bottom: 1px solid var(--cl-border) !important;
+}
+
+.paipaigou-cl-title {
+    font-size: 14.5px !important;
+    font-weight: 700 !important;
+    color: var(--cl-text) !important;
+}
+
+.paipaigou-cl-close {
+    width: 26px !important;
+    height: 26px !important;
+    border-radius: 999px !important;
+    border: none !important;
+    background: var(--cl-item-bg) !important;
+    color: var(--cl-muted) !important;
+    font-size: 13px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    cursor: pointer !important;
+    padding: 0 !important;
+}
+
+.paipaigou-cl-list {
+    list-style: none !important;
+    margin: 0 !important;
+    padding: 12px 16px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+}
+
+.paipaigou-cl-list li {
+    background: var(--cl-item-bg) !important;
+    border-radius: 10px !important;
+    padding: 9px 11px !important;
+    font-size: 12.5px !important;
+    line-height: 1.5 !important;
+    color: var(--cl-text) !important;
+}
+
+.paipaigou-cl-foot {
+    padding: 4px 16px 14px !important;
+    display: flex !important;
+    justify-content: flex-end !important;
+}
+
+#paipaigou-cl-ok {
+    width: 100% !important;
+    height: 36px !important;
+    border: none !important;
+    border-radius: 999px !important;
+    background: var(--cl-accent) !important;
+    color: var(--cl-accent-text) !important;
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    cursor: pointer !important;
 }
