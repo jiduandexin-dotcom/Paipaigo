@@ -11058,13 +11058,45 @@ const thQModal = gid('thQuoteModal');
 
         const fontBundle = await buildSafeFontEmbedCSS(card);
 
-        // 大体积中文字体防 OOM 保护：手机端若字体 > 6MB 且未手动指定高倍率，温和封顶分辨率防止酒馆闪退重启
-        const isIOSExport = /iPhone|iPad|iPod/i.test(navigator.userAgent);
-        const isLargeFontMobile = isMobileExport && (fontBundle.totalFontBytes > 6 * 1024 * 1024);
-        if (isLargeFontMobile && (!override || !override.ratio)) {
-          const maxSafeForHugeFont = (card.scrollHeight || 0) > 3000 ? 1.5 : 2;
-          if (safeRatio > maxSafeForHugeFont) safeRatio = maxSafeForHugeFont;
+        // 收集当前自定义字体家族名称（用于在 iOS/安卓 SVG 截图绕过系统字回退，改由原生 Canvas 2D 精准直绘）
+        const customFontFamilies = new Set();
+        try {
+          const styleTxtAll = Array.from(document.querySelectorAll('style'))
+            .map(s => s.textContent || '')
+            .filter(t => t.includes('@font-face'))
+            .join('\n');
+          const famRe = /@font-face\s*\{[^}]*font-family\s*:\s*(?:['"]([^'"]+)['"]|([^;\r\n}]+))/gi;
+          let fm;
+          while ((fm = famRe.exec(styleTxtAll)) !== null) {
+            const fn = (fm[1] || fm[2] || '').trim();
+            if (!fn || fn === 'Phosphor' || fn === 'Phosphor-Bold' || fn === 'Phosphor-Fill') continue;
+            if (fn.startsWith('PaipaiFont_') && state && state.tmpl !== 'physical_book') continue;
+            customFontFamilies.add(fn);
+          }
+          // 兼容直接填写字体名（如 Google Font / 系统安装字体名）
+          [state?.customFontUrl, state?.bookChapterCustomFont, state?.bookGlobalCustomFont, state?.bookDropcapCustomFont].forEach(v => {
+            if (typeof v === 'string' && v.trim() && !v.trim().startsWith('http') && !v.trim().startsWith('data:') && !v.trim().startsWith('blob:')) {
+              customFontFamilies.add(v.trim().replace(/^['"]|['"]$/g, ''));
+            }
+          });
+          [state?.globalFont, state?.bookChapterFont, state?.bookGlobalFont, state?.bookDropcapFont].forEach(v => {
+            if (typeof v === 'string' && v.startsWith('saved_font|')) {
+              const namePart = v.split('|')[1];
+              if (namePart) customFontFamilies.add(namePart);
+            }
+          });
+        } catch (e) {}
+
+        // 构建仅包含 Phosphor 图标字体的轻量 CSS（不再把 15MB 中文字体硬塞进 SVG，彻底消除酒馆重启和系统字回退）
+        const iconOnlyCssChunks = [];
+        if (fontBundle.fontEmbedCSS) {
+          const iconFaceRe = /@font-face\s*\{[^}]*font-family\s*:\s*['"]?(Phosphor(?:-Bold|-Fill)?)['"]?[^}]*\}/gi;
+          let im;
+          while ((im = iconFaceRe.exec(fontBundle.fontEmbedCSS)) !== null) {
+            iconOnlyCssChunks.push(im[0]);
+          }
         }
+        const iconOnlyFontEmbedCSS = iconOnlyCssChunks.join('\n');
 
         try {
           const imgs = Array.from(card.querySelectorAll('img'));
@@ -11089,52 +11121,295 @@ const thQModal = gid('thQuoteModal');
           if (node && node.id === 'paipai-book-title-font-style') return false;
           return true;
         };
+
+        const captureOnce = (opts) => exportFmt === 'jpeg'
+          ? htmlToImage.toJpeg(card, opts)
+          : htmlToImage.toPng(card, opts);
+
+        // 🌟 原生 Canvas 2D 混合文字绘制引擎：布局/背景/图标由 html-to-image 完成，自定义字体文字直接走原生 document.fonts 渲染
+        const collectCustomFontTextItems = (rootEl) => {
+          const items = [];
+          const hiddenParents = new Set();
+          if (!rootEl || customFontFamilies.size === 0) return { items, hiddenParents };
+
+          const rootRect = rootEl.getBoundingClientRect();
+          if (!rootRect || rootRect.width <= 0 || rootRect.height <= 0) return { items, hiddenParents };
+
+          const usesCustomFont = (fontFamilyStr) => {
+            if (!fontFamilyStr) return false;
+            for (const fam of customFontFamilies) {
+              if (fontFamilyStr.includes(fam)) return true;
+            }
+            return false;
+          };
+
+          const getClipRect = (el) => {
+            let left = rootRect.left, top = rootRect.top, right = rootRect.right, bottom = rootRect.bottom;
+            let cur = el;
+            while (cur && cur !== rootEl && cur.nodeType === 1) {
+              const cs = getComputedStyle(cur);
+              if (cs.overflow === 'hidden' || cs.overflow === 'clip' || cs.overflowX === 'hidden' || cs.overflowY === 'hidden' || cs.overflowY === 'auto' || cs.overflowY === 'scroll') {
+                const r = cur.getBoundingClientRect();
+                left = Math.max(left, r.left);
+                top = Math.max(top, r.top);
+                right = Math.min(right, r.right);
+                bottom = Math.min(bottom, r.bottom);
+              }
+              cur = cur.parentElement;
+            }
+            return { left, top, right, bottom };
+          };
+
+          const getEffectiveOpacity = (el) => {
+            let op = 1;
+            let cur = el;
+            while (cur && cur !== rootEl.parentElement && cur.nodeType === 1) {
+              const o = parseFloat(getComputedStyle(cur).opacity);
+              if (!isNaN(o)) op *= o;
+              cur = cur.parentElement;
+            }
+            return op;
+          };
+
+          const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null);
+          let node;
+          while ((node = walker.nextNode())) {
+            const raw = node.nodeValue;
+            if (!raw || !raw.replace(/\s+/g, '')) continue;
+            const el = node.parentElement;
+            if (!el) continue;
+            if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION'].includes(el.tagName)) continue;
+            if (el.closest('.hidden')) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) continue;
+            if ((cs.writingMode || '').startsWith('vertical')) continue;
+            if ((cs.webkitBackgroundClip || cs.backgroundClip || '') === 'text') continue;
+            if (!usesCustomFont(cs.fontFamily)) continue;
+
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const allRects = Array.from(range.getClientRects()).filter(r => r.width > 0.3 && r.height > 0.5);
+            if (allRects.length === 0) continue;
+
+            const clipRect = getClipRect(el);
+            const opacity = getEffectiveOpacity(el);
+            if (opacity <= 0.01) continue;
+
+            const styleInfo = {
+              fontStyle: cs.fontStyle || 'normal',
+              fontWeight: cs.fontWeight || '400',
+              fontSize: parseFloat(cs.fontSize) || 14,
+              fontFamily: cs.fontFamily,
+              color: cs.color || '#000000',
+              letterSpacing: cs.letterSpacing && cs.letterSpacing !== 'normal' ? cs.letterSpacing : '0px',
+              textShadow: cs.textShadow && cs.textShadow !== 'none' ? cs.textShadow : '',
+              textDecorationLine: cs.textDecorationLine || 'none',
+              opacity
+            };
+
+            if (allRects.length === 1) {
+              const trimmed = raw.replace(/^\s+|\s+$/g, '');
+              if (trimmed) {
+                items.push({ text: raw.replace(/[\r\n]+/g, ' '), rect: allRects[0], style: styleInfo, clipRect });
+                hiddenParents.add(el);
+              }
+            } else {
+              // 多行换行：逐段定位每行对应的精确字符子串，确保换行位置与屏幕预览 100% 一致
+              const lineSegments = [];
+              let startIdx = 0;
+              const len = raw.length;
+              while (startIdx < len) {
+                while (startIdx < len && (raw[startIdx] === '\n' || raw[startIdx] === '\r')) startIdx++;
+                if (startIdx >= len) break;
+                let lo = startIdx + 1, hi = len, bestEnd = startIdx + 1, bestRect = null;
+                const rStart = document.createRange();
+                rStart.setStart(node, startIdx);
+                rStart.setEnd(node, startIdx + 1);
+                const firstLineTop = rStart.getClientRects()[0]?.top;
+                if (firstLineTop === undefined) { startIdx++; continue; }
+
+                while (lo <= hi) {
+                  const mid = (lo + hi) >> 1;
+                  const rTest = document.createRange();
+                  rTest.setStart(node, startIdx);
+                  rTest.setEnd(node, mid);
+                  const rects = Array.from(rTest.getClientRects()).filter(r => r.width > 0.2 && r.height > 0.5);
+                  const distinctLines = new Set(rects.map(r => Math.round(r.top / 2)));
+                  if (distinctLines.size <= 1) {
+                    bestEnd = mid;
+                    bestRect = rects[0] || bestRect;
+                    lo = mid + 1;
+                  } else {
+                    hi = mid - 1;
+                  }
+                }
+                const segTxt = raw.slice(startIdx, bestEnd).replace(/[\r\n]+/g, '');
+                if (segTxt.trim() && bestRect && bestRect.width > 0.3) {
+                  lineSegments.push({ text: segTxt, rect: bestRect });
+                }
+                startIdx = Math.max(startIdx + 1, bestEnd);
+              }
+              if (lineSegments.length > 0) {
+                lineSegments.forEach(seg => items.push({ text: seg.text, rect: seg.rect, style: styleInfo, clipRect }));
+                hiddenParents.add(el);
+              }
+            }
+          }
+          return { items, hiddenParents, rootRect };
+        };
+
+        const drawCollectedTextOnCanvas = (canvas, collected) => {
+          if (!canvas || !collected || !collected.items || collected.items.length === 0) return;
+          const { items, rootRect } = collected;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+
+          const scaleX = canvas.width / rootRect.width;
+          const scaleY = canvas.height / rootRect.height;
+          const rootZoom = parseFloat(getComputedStyle(card).zoom) || 1;
+
+          items.forEach(item => {
+            const { text, rect, style, clipRect } = item;
+            const x = (rect.left - rootRect.left) * scaleX;
+            const w = rect.width * scaleX;
+            const topY = (rect.top - rootRect.top) * scaleY;
+            const h = rect.height * scaleY;
+            const fSize = style.fontSize * rootZoom * scaleY;
+
+            ctx.save();
+            const cLeft = (clipRect.left - rootRect.left) * scaleX - 1;
+            const cTop = (clipRect.top - rootRect.top) * scaleY - 1;
+            const cW = Math.max(1, (clipRect.right - clipRect.left) * scaleX + 2);
+            const cH = Math.max(1, (clipRect.bottom - clipRect.top) * scaleY + 2);
+            ctx.beginPath();
+            ctx.rect(cLeft, cTop, cW, cH);
+            ctx.clip();
+
+            ctx.globalAlpha = style.opacity;
+            ctx.fillStyle = style.color;
+            ctx.font = `${style.fontStyle} ${style.fontWeight} ${fSize}px ${style.fontFamily}`;
+            ctx.textBaseline = 'alphabetic';
+            ctx.textAlign = 'left';
+
+            const lsVal = parseFloat(style.letterSpacing) || 0;
+            const lsScaled = lsVal * scaleX;
+            if ('letterSpacing' in ctx) {
+              ctx.letterSpacing = `${lsScaled}px`;
+            }
+
+            if (style.textShadow) {
+              const sm = style.textShadow.match(/(rgba?\([^)]+\)|#[0-9a-fA-F]+)\s+(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+(-?[\d.]+)px)?/);
+              if (sm) {
+                ctx.shadowColor = sm[1];
+                ctx.shadowOffsetX = parseFloat(sm[2]) * scaleX;
+                ctx.shadowOffsetY = parseFloat(sm[3]) * scaleY;
+                ctx.shadowBlur = (parseFloat(sm[4]) || 0) * scaleX;
+              }
+            }
+
+            const metrics = ctx.measureText(text);
+            const ascent = metrics.fontBoundingBoxAscent || fSize * 0.82;
+            const descent = metrics.fontBoundingBoxDescent || fSize * 0.18;
+            const baselineY = topY + (h + ascent - descent) / 2;
+
+            if (!('letterSpacing' in ctx) && Math.abs(lsScaled) > 0.1) {
+              let cx = x;
+              for (const ch of text) {
+                ctx.fillText(ch, cx, baselineY);
+                cx += ctx.measureText(ch).width + lsScaled;
+              }
+            } else {
+              ctx.fillText(text, x, baselineY);
+            }
+
+            if (style.textDecorationLine && style.textDecorationLine !== 'none') {
+              ctx.strokeStyle = style.color;
+              ctx.lineWidth = Math.max(1, fSize * 0.06);
+              if (style.textDecorationLine.includes('underline')) {
+                const uy = baselineY + Math.max(1, fSize * 0.12);
+                ctx.beginPath(); ctx.moveTo(x, uy); ctx.lineTo(x + w, uy); ctx.stroke();
+              }
+              if (style.textDecorationLine.includes('line-through')) {
+                const ly = topY + h * 0.52;
+                ctx.beginPath(); ctx.moveTo(x, ly); ctx.lineTo(x + w, ly); ctx.stroke();
+              }
+            }
+
+            ctx.restore();
+          });
+        };
+
         const exportOptions = { 
             pixelRatio: safeRatio, 
             quality: 0.95,
             cacheBust: false,
             backgroundColor: exportFmt === 'jpeg' ? '#ffffff' : 'rgba(0, 0, 0, 0)', 
             style: { margin: '0', background: exportFmt === 'jpeg' ? '#ffffff' : 'transparent' },
-            skipFonts: false,
-            fontEmbedCSS: fontBundle.fontEmbedCSS,
+            skipFonts: !iconOnlyFontEmbedCSS,
+            fontEmbedCSS: iconOnlyFontEmbedCSS,
             filter: baseFilter
         };
-
-        const captureOnce = (opts) => exportFmt === 'jpeg'
-          ? htmlToImage.toJpeg(card, opts)
-          : htmlToImage.toPng(card, opts);
 
         const runExport = async () => {
           const restoreExternal = await inlineExternalAssetsForExport(card);
           try {
-            try {
-              // 仅在非大字体场景下做轻预热（大字体跳过双次编码，彻底杜绝安卓/iOS 内存翻倍撑爆酒馆重启）
-              const shouldWarmup = !fontBundle.hasCustomFont && fontBundle.totalFontBytes < 1.5 * 1024 * 1024;
-              if (shouldWarmup) {
-                await captureOnce({ ...exportOptions, pixelRatio: isMobileExport ? 0.5 : 1 }).catch(() => {});
-                await new Promise(r => setTimeout(r, 100));
-              } else if (isIOSExport && fontBundle.totalFontBytes <= 4 * 1024 * 1024) {
-                // iOS 中小字体仅用无字体极轻预热图片层，不重复编码字体
-                await captureOnce({ ...exportOptions, pixelRatio: 0.5, skipFonts: true, fontEmbedCSS: '' }).catch(() => {});
-                await new Promise(r => setTimeout(r, 80));
+            // 若当前使用了自定义字体：用「html-to-image 底图 + 原生 Canvas 2D 自定义字体直绘」混合渲染，100% 解决 iOS/安卓 SVG 丢字体和内存爆炸
+            if (fontBundle.hasCustomFont || customFontFamilies.size > 0) {
+              const collected = collectCustomFontTextItems(card);
+              if (collected.items.length > 0) {
+                const styleRestorers = [];
+                // 先锁定未变透明的子图标/SVG 颜色，避免被父元素的 color: transparent 继承
+                collected.hiddenParents.forEach(el => {
+                  el.querySelectorAll('i, svg').forEach(iconEl => {
+                    if (!collected.hiddenParents.has(iconEl)) {
+                      const prevCol = iconEl.style.color;
+                      const prevFill = iconEl.style.webkitTextFillColor;
+                      const compCol = getComputedStyle(iconEl).color;
+                      iconEl.style.setProperty('color', compCol, 'important');
+                      iconEl.style.setProperty('-webkit-text-fill-color', compCol, 'important');
+                      styleRestorers.push(() => {
+                        if (prevCol) iconEl.style.color = prevCol; else iconEl.style.removeProperty('color');
+                        if (prevFill) iconEl.style.webkitTextFillColor = prevFill; else iconEl.style.removeProperty('-webkit-text-fill-color');
+                      });
+                    }
+                  });
+                });
+                collected.hiddenParents.forEach(el => {
+                  const prevCol = el.style.color;
+                  const prevFill = el.style.webkitTextFillColor;
+                  const prevSh = el.style.textShadow;
+                  el.style.setProperty('color', 'transparent', 'important');
+                  el.style.setProperty('-webkit-text-fill-color', 'transparent', 'important');
+                  el.style.setProperty('text-shadow', 'none', 'important');
+                  styleRestorers.push(() => {
+                    if (prevCol) el.style.color = prevCol; else el.style.removeProperty('color');
+                    if (prevFill) el.style.webkitTextFillColor = prevFill; else el.style.removeProperty('-webkit-text-fill-color');
+                    if (prevSh) el.style.textShadow = prevSh; else el.style.removeProperty('text-shadow');
+                  });
+                });
+
+                try {
+                  const bgCanvas = await htmlToImage.toCanvas(card, exportOptions);
+                  drawCollectedTextOnCanvas(bgCanvas, collected);
+                  return bgCanvas.toDataURL(exportFmt === 'jpeg' ? 'image/jpeg' : 'image/png', 0.95);
+                } catch (hybridErr) {
+                  console.warn('混合高倍渲染异常，降倍重试:', hybridErr);
+                  const bgCanvas = await htmlToImage.toCanvas(card, { ...exportOptions, pixelRatio: Math.min(safeRatio, 1.5) });
+                  drawCollectedTextOnCanvas(bgCanvas, collected);
+                  return bgCanvas.toDataURL(exportFmt === 'jpeg' ? 'image/jpeg' : 'image/png', 0.95);
+                } finally {
+                  for (let i = styleRestorers.length - 1; i >= 0; i--) styleRestorers[i]();
+                }
               }
+            }
+
+            try {
+              await captureOnce({ ...exportOptions, pixelRatio: isMobileExport ? 0.5 : 1 }).catch(() => {});
+              await new Promise(r => setTimeout(r, 120));
               return await captureOnce(exportOptions);
             } catch (err1) {
-              console.warn('首次导出异常，保留自定义字体降倍重试:', err1);
-              try {
-                return await captureOnce({
-                  ...exportOptions,
-                  pixelRatio: Math.min(safeRatio, 1.5)
-                });
-              } catch (err2) {
-                console.warn('保留字体重绘仍异常，尝试极简兼容模式:', err2);
-                return await captureOnce({
-                  ...exportOptions,
-                  pixelRatio: Math.min(safeRatio, 1.5),
-                  skipFonts: true,
-                  fontEmbedCSS: ''
-                });
-              }
+              console.warn('首次导出受跨域缓存/网络影响，启用 cacheBust 重试:', err1);
+              return await captureOnce({ ...exportOptions, cacheBust: true });
             }
           } finally {
             restoreExternal();
