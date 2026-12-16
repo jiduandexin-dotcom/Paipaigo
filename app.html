@@ -8954,9 +8954,10 @@ qsa('.ao3-summary-ref, .ao3-notes-ref').forEach(el => {
       if (!fontStyleTag) {
         fontStyleTag = document.createElement('style');
         fontStyleTag.id = 'dynamic-custom-font';
-        const exportFrameObj = gid('exportFrame');
-        if (exportFrameObj) exportFrameObj.appendChild(fontStyleTag); 
-      } // <--- 修复：在这里提前闭合大括号！
+        document.head.appendChild(fontStyleTag);
+      } else if (fontStyleTag.parentNode !== document.head) {
+        document.head.appendChild(fontStyleTag);
+      }
         
       const mkFrame = gid('exportFrame');
       const innerWrap = gid('mockupInnerWrap');
@@ -10928,7 +10929,7 @@ const thQModal = gid('thQuoteModal');
 
           const arrayBufferToBase64 = (buf) => {
             const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-            const chunk = 0x8000;
+            const chunk = 0x4000;
             const parts = [];
             for (let i = 0; i < bytes.length; i += chunk) {
               parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunk)));
@@ -10973,10 +10974,9 @@ const thQModal = gid('thQuoteModal');
 
           // 收集当前生效的自定义 @font-face 规则
           const faceMap = new Map(); // family -> { url, directBuf }
-          const styleSources = [
-            document.getElementById('dynamicStyle')?.textContent || '',
-            document.getElementById('paipai-book-title-font-style')?.textContent || ''
-          ];
+          const styleSources = Array.from(document.querySelectorAll('style'))
+            .map(s => s.textContent || '')
+            .filter(t => t.includes('@font-face'));
           const urlToBufferMap = new Map();
           [
             ['customFontData', 'customFontData_buffer'],
@@ -10989,12 +10989,18 @@ const thQModal = gid('thQuoteModal');
             }
           });
 
-          const ffRe = /@font-face\s*\{[^}]*font-family:\s*['"]([^'"]+)['"][^}]*src:\s*url\(\s*['"]([^'"]+)['"]\s*\)/gi;
+          const ffBlockRe = /@font-face\s*\{([^}]*)\}/gi;
           styleSources.forEach(cssTxt => {
-            let m;
-            while ((m = ffRe.exec(cssTxt)) !== null) {
-              const fam = m[1];
-              const u = m[2];
+            let bm;
+            while ((bm = ffBlockRe.exec(cssTxt)) !== null) {
+              const body = bm[1] || '';
+              const famMatch = body.match(/font-family\s*:\s*(?:['"]([^'"]+)['"]|([^;\r\n}]+))/i);
+              const urlMatch = body.match(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/i);
+              if (!famMatch || !urlMatch) continue;
+              const fam = (famMatch[1] || famMatch[2] || '').trim();
+              const u = (urlMatch[1] || '').trim();
+              if (!fam || !u) continue;
+              if (fam === 'Phosphor' || fam === 'Phosphor-Bold' || fam === 'Phosphor-Fill') continue;
               // 实体书字体仅在当前模板是实体书时内联，避免把未用到的十几MB字体也塞进内存
               if (fam.startsWith('PaipaiFont_') && state && state.tmpl !== 'physical_book') continue;
               faceMap.set(fam, { url: u, directBuf: urlToBufferMap.get(u) || null, isCustom: true });
