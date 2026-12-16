@@ -11314,14 +11314,30 @@ const thQModal = gid('thQuoteModal');
             const descent = metrics.fontBoundingBoxDescent || fSize * 0.18;
             const baselineY = topY + (h + ascent - descent) / 2;
 
-            if (!('letterSpacing' in ctx) && Math.abs(lsScaled) > 0.1) {
-              let cx = x;
-              for (const ch of text) {
-                ctx.fillText(ch, cx, baselineY);
-                cx += ctx.measureText(ch).width + lsScaled;
+            const rawWeightNum = style.fontWeight === 'bold' || style.fontWeight === 'bolder'
+              ? 700
+              : (parseInt(style.fontWeight, 10) || 400);
+            const fauxBoldShift = isSingleFileCustomFace
+              ? (rawWeightNum >= 700 ? Math.max(0.5, fSize * 0.032) : (rawWeightNum >= 600 ? Math.max(0.35, fSize * 0.018) : 0))
+              : 0;
+
+            const paintTextAt = (dx) => {
+              if (!('letterSpacing' in ctx) && Math.abs(lsScaled) > 0.1) {
+                let cx = x + dx;
+                for (const ch of text) {
+                  ctx.fillText(ch, cx, baselineY);
+                  cx += ctx.measureText(ch).width + lsScaled;
+                }
+              } else {
+                ctx.fillText(text, x + dx, baselineY);
               }
-            } else {
-              ctx.fillText(text, x, baselineY);
+            };
+            paintTextAt(0);
+            if (fauxBoldShift > 0) {
+              const prevShadowColor = ctx.shadowColor;
+              ctx.shadowColor = 'transparent';
+              paintTextAt(fauxBoldShift);
+              ctx.shadowColor = prevShadowColor;
             }
 
             if (style.textDecorationLine && style.textDecorationLine !== 'none') {
