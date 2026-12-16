@@ -1,6 +1,239 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+  <script>
+    // 🌟 排排狗独立存储引擎 (v2.4.1)：彻底脱离浏览器 5MB localStorage，全部无损迁移至独立 IndexedDB (PaipaiGouStorage)
+    (function initPaipaiIndependentVault() {
+      const NATIVE_LS = window.localStorage;
+      const HOST_SMALL_KEYS = new Set([
+        'paipaigou_pending_import',
+        'paipaigou_trigger_mode',
+        'paipaigou_save_modal_enabled',
+        'paipaigou_float_bar_pos',
+        'paipaigou_changelog_seen'
+      ]);
+      const isManagedKey = (k) => {
+        if (typeof k !== 'string' || HOST_SMALL_KEYS.has(k)) return false;
+        return k.startsWith('snapshot_') || k.startsWith('paipai_') || k.startsWith('paipaigou_');
+      };
+
+      const mem = Object.create(null);
+      const dirty = new Set();
+      let dbPromise = null;
+      let idbAvailable = typeof indexedDB !== 'undefined';
+
+      const openVaultDB = () => {
+        if (!idbAvailable) return Promise.reject(new Error('No IndexedDB'));
+        if (dbPromise) return dbPromise;
+        dbPromise = new Promise((resolve, reject) => {
+          try {
+            const req = indexedDB.open('PaipaiGouStorage', 2);
+            req.onupgradeneeded = (e) => {
+              const db = e.target.result;
+              if (!db.objectStoreNames.contains('HeavyData')) db.createObjectStore('HeavyData');
+              if (!db.objectStoreNames.contains('KVStore')) db.createObjectStore('KVStore');
+            };
+            req.onsuccess = (e) => resolve(e.target.result);
+            req.onerror = () => { idbAvailable = false; dbPromise = null; reject(req.error); };
+          } catch (err) {
+            idbAvailable = false;
+            dbPromise = null;
+            reject(err);
+          }
+        });
+        return dbPromise;
+      };
+
+      const writeKV = (k, v) => {
+        if (!idbAvailable) return;
+        openVaultDB().then(db => {
+          const tx = db.transaction('KVStore', 'readwrite');
+          tx.objectStore('KVStore').put(v, k);
+          tx.oncomplete = () => {
+            // 仅在独立库确认写入成功后，才清理浏览器 localStorage 里的旧副本，确保零数据丢失
+            try { if (NATIVE_LS.getItem(k) !== null) NATIVE_LS.removeItem(k); } catch (e) {}
+          };
+        }).catch(() => {
+          try { NATIVE_LS.setItem(k, v); } catch (e) {}
+        });
+      };
+
+      const deleteKV = (k) => {
+        try { NATIVE_LS.removeItem(k); } catch (e) {}
+        if (!idbAvailable) return;
+        openVaultDB().then(db => {
+          const tx = db.transaction('KVStore', 'readwrite');
+          tx.objectStore('KVStore').delete(k);
+        }).catch(() => {});
+      };
+
+      const proxyStorage = {
+        get length() {
+          const allKeys = new Set(Object.keys(mem));
+          try {
+            for (let i = 0; i < NATIVE_LS.length; i++) {
+              const k = NATIVE_LS.key(i);
+              if (k !== null) allKeys.add(k);
+            }
+          } catch (e) {}
+          return allKeys.size;
+        },
+        key(index) {
+          const allKeys = Array.from(new Set([
+            ...Object.keys(mem),
+            ...(() => {
+              const arr = [];
+              try { for (let i = 0; i < NATIVE_LS.length; i++) { const k = NATIVE_LS.key(i); if (k !== null) arr.push(k); } } catch (e) {}
+              return arr;
+            })()
+          ]));
+          return allKeys[index] ?? null;
+        },
+        getItem(k) {
+          k = String(k);
+          if (isManagedKey(k)) {
+            if (Object.prototype.hasOwnProperty.call(mem, k)) return mem[k];
+            try { return NATIVE_LS.getItem(k); } catch (e) { return null; }
+          }
+          try { return NATIVE_LS.getItem(k); } catch (e) { return null; }
+        },
+        setItem(k, v) {
+          k = String(k);
+          const sv = String(v);
+          if (isManagedKey(k)) {
+            mem[k] = sv;
+            dirty.add(k);
+            writeKV(k, sv);
+            return;
+          }
+          try { NATIVE_LS.setItem(k, sv); } catch (e) {}
+        },
+        removeItem(k) {
+          k = String(k);
+          if (isManagedKey(k)) {
+            delete mem[k];
+            dirty.add(k);
+            deleteKV(k);
+            return;
+          }
+          try { NATIVE_LS.removeItem(k); } catch (e) {}
+        },
+        clear() {
+          Object.keys(mem).forEach(k => delete mem[k]);
+          try { NATIVE_LS.clear(); } catch (e) {}
+        }
+      };
+
+      try {
+        Object.defineProperty(window, 'localStorage', {
+          configurable: true,
+          enumerable: true,
+          get() { return proxyStorage; }
+        });
+      } catch (e) {
+        console.warn('[排排狗] 独立存储代理挂载降级:', e);
+      }
+
+      const readyPromise = (async () => {
+        try {
+          const db = await openVaultDB();
+          // 1. 读取独立库已有全部数据
+          const kvData = await new Promise((resolve) => {
+            const out = Object.create(null);
+            const tx = db.transaction('KVStore', 'readonly');
+            const store = tx.objectStore('KVStore');
+            const req = store.openCursor();
+            req.onsuccess = (ev) => {
+              const cur = ev.target.result;
+              if (cur) {
+                out[String(cur.key)] = String(cur.value);
+                cur.continue();
+              } else {
+                resolve(out);
+              }
+            };
+            req.onerror = () => resolve(out);
+          });
+
+          Object.keys(kvData).forEach(k => {
+            if (!dirty.has(k)) mem[k] = kvData[k];
+          });
+
+          // 2. 扫描浏览器 localStorage 里的旧数据，无损合并进独立库
+          const toMigrate = [];
+          const keysToClean = [];
+          try {
+            const lsKeys = [];
+            for (let i = 0; i < NATIVE_LS.length; i++) {
+              const k = NATIVE_LS.key(i);
+              if (k && isManagedKey(k)) lsKeys.push(k);
+            }
+            for (const k of lsKeys) {
+              const lsVal = NATIVE_LS.getItem(k);
+              if (lsVal === null) continue;
+              const existingKv = kvData[k];
+              let shouldWrite = existingKv === undefined;
+              if (!shouldWrite && k === 'snapshot_state_v9') {
+                try {
+                  const lsTs = Number(JSON.parse(lsVal)._savedAt || 0);
+                  const kvTs = Number(JSON.parse(existingKv)._savedAt || 0);
+                  if (lsTs > kvTs) shouldWrite = true;
+                } catch (e) {}
+              }
+              if (shouldWrite) {
+                toMigrate.push([k, lsVal]);
+                if (!dirty.has(k)) mem[k] = lsVal;
+              }
+              keysToClean.push(k);
+            }
+          } catch (e) {}
+
+          if (toMigrate.length > 0) {
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction('KVStore', 'readwrite');
+              const store = tx.objectStore('KVStore');
+              toMigrate.forEach(([k, v]) => store.put(v, k));
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => reject(tx.error);
+            });
+          }
+
+          // 3. 确认独立库事务已完成后，再释放浏览器 localStorage 空间
+          if (keysToClean.length > 0) {
+            keysToClean.forEach(k => {
+              try { NATIVE_LS.removeItem(k); } catch (e) {}
+            });
+          }
+        } catch (err) {
+          console.warn('[排排狗] 独立存储初始化降级:', err);
+        }
+        return mem;
+      })();
+
+      window.__paipaiVault = {
+        ready: readyPromise,
+        mem,
+        openDB: openVaultDB
+      };
+
+      // 🌟 字体 MIME 智能识别助手（解决安卓/iOS SVG 截图拒绝 application/octet-stream 字体问题）
+      window.__paipaiDetectFontFormat = function(buf) {
+        try {
+          const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+          if (u8.length >= 4) {
+            if (u8[0] === 0x77 && u8[1] === 0x4F && u8[2] === 0x46 && u8[3] === 0x32) return { mime: 'font/woff2', format: 'woff2' };
+            if (u8[0] === 0x77 && u8[1] === 0x4F && u8[2] === 0x46 && u8[3] === 0x46) return { mime: 'font/woff', format: 'woff' };
+            if (u8[0] === 0x4F && u8[1] === 0x54 && u8[2] === 0x54 && u8[3] === 0x4F) return { mime: 'font/otf', format: 'opentype' };
+          }
+        } catch (e) {}
+        return { mime: 'font/ttf', format: 'truetype' };
+      };
+      window.__paipaiMakeFontBlobUrl = function(buf) {
+        const info = window.__paipaiDetectFontFormat(buf);
+        return URL.createObjectURL(new Blob([buf], { type: info.mime }));
+      };
+    })();
+  </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>排排狗</title>
@@ -1147,7 +1380,7 @@ textarea {
           <button id="saveTextPresetBtn" class="bg-[#d8cdd0] hover:bg-[#c5b9bc] text-slate-800 px-1.5 py-0.5 rounded transition font-medium active:scale-95 text-[11px]">保存</button>
           <button id="delTextPresetBtn" class="bg-rose-50 hover:bg-rose-100 text-rose-500 px-1.5 py-0.5 rounded transition border border-rose-100 active:scale-95 text-[11px]">删除</button>
           
-          <button id="pasteTextBtn" class="ml-auto bg-[#f4eff0] hover:bg-[#d8cdd0] text-[#8b7e81] border border-[#d8cdd0] px-1.5 py-0.5 rounded transition font-bold active:scale-95 text-[11px] flex items-center gap-1" title="一键读取剪贴板"><i class="ph-bold ph-clipboard"></i> 粘贴</button>
+          <button id="pasteTextBtn" class="ml-auto bg-[#f4eff0] hover:bg-[#d8cdd0] text-[#8b7e81] border border-[#d8cdd0] px-1.5 py-0.5 rounded transition font-bold active:scale-95 text-[11px] flex items-center gap-1" title="一键清空输入框文字"><i class="ph-bold ph-eraser"></i> 清空</button>
 
           <div class="w-full h-0"></div>
           
@@ -2198,7 +2431,7 @@ bindAdvSlider('bookBodyMarginXRange', 'bookBodyMarginXDisplay', 'bookBodyMarginX
                                      
                                      state[stateBufferKey] = buffer;
                                      // 🌟 终极修复：加入苹果 iOS 必须的 MIME 通行证
-                                     state[stateDataKey] = URL.createObjectURL(new Blob([buffer], { type: 'application/octet-stream' })); 
+                                     state[stateDataKey] = window.__paipaiMakeFontBlobUrl(buffer); 
                                      state[stateInpKey] = ''; 
                                      state[stateFontKey] = '';
                                      if(inpEl) { inpEl.value = ''; inpEl.placeholder = '已挂载本地字体'; }
@@ -2225,7 +2458,7 @@ bindAdvSlider('bookBodyMarginXRange', 'bookBodyMarginXDisplay', 'bookBodyMarginX
                                          // 🌟 严格检查：拒绝 `{}` 空壳对象，必须是有长度的纯净二进制
                                          if (fData.byteLength !== undefined || fData instanceof ArrayBuffer) {
                                              state[stateBufferKey] = fData;
-                                             state[stateDataKey] = URL.createObjectURL(new Blob([fData], { type: 'application/octet-stream' }));
+                                             state[stateDataKey] = window.__paipaiMakeFontBlobUrl(fData);
                                              state[stateInpKey] = '';
                                              if(inpEl) { inpEl.value = ''; inpEl.placeholder = '已挂载本地字体'; }
                                          } else if (typeof fData === 'string' && fData.length > 500) {
@@ -6206,9 +6439,13 @@ thQuoteOn: false, thQuoteName: '排排狗', thQuoteTime: '2h', thQuoteContent: '
       async getDB() {
         if (this.db) return this.db;
         return new Promise((resolve, reject) => {
-          // 🌟 核心：直接改回旧仓库名，之前的配方和大图全都在这里面
-          const req = indexedDB.open('PaipaiGouStorage', 1);
-          req.onupgradeneeded = e => e.target.result.createObjectStore('HeavyData');
+          // 🌟 核心：沿用旧仓库名并无损升级到 v2，保留原有 HeavyData 并共用独立 KVStore
+          const req = indexedDB.open('PaipaiGouStorage', 2);
+          req.onupgradeneeded = e => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('HeavyData')) db.createObjectStore('HeavyData');
+            if (!db.objectStoreNames.contains('KVStore')) db.createObjectStore('KVStore');
+          };
           req.onsuccess = e => { this.db = e.target.result; resolve(this.db); };
           req.onerror = () => reject('DB Error');
         });
@@ -6384,7 +6621,7 @@ thQuoteOn: false, thQuoteName: '排排狗', thQuoteTime: '2h', thQuoteContent: '
                  const dKey = bKey.replace(/_buffer$/, '');
                  if (buf && (buf.byteLength !== undefined || buf instanceof ArrayBuffer)) {
                     state[bKey] = buf;
-                    state[dKey] = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' }));
+                    state[dKey] = window.__paipaiMakeFontBlobUrl(buf);
                     restoredAny = true;
                  }
               });
@@ -6409,7 +6646,7 @@ thQuoteOn: false, thQuoteName: '排排狗', thQuoteTime: '2h', thQuoteContent: '
                      const fData = window.cFonts[fName];
                      if (fData && (fData.byteLength !== undefined || fData instanceof ArrayBuffer)) {
                          state[slot.dKey + '_buffer'] = fData;
-                         state[slot.dKey] = URL.createObjectURL(new Blob([fData], { type: 'application/octet-stream' }));
+                         state[slot.dKey] = window.__paipaiMakeFontBlobUrl(fData);
                      } else if (typeof fData === 'string' && fData.length > 500) {
                          state[slot.dKey] = fData;
                      }
@@ -7622,9 +7859,9 @@ let styleNode = document.getElementById('paipai-book-title-font-style');
 if (!styleNode) {
     styleNode = document.createElement('style');
     styleNode.id = 'paipai-book-title-font-style';
-    const exportFrameObj = document.getElementById('exportFrame');
-    if (exportFrameObj) exportFrameObj.appendChild(styleNode);
-    else document.head.appendChild(styleNode);
+    document.head.appendChild(styleNode);
+} else if (styleNode.parentNode !== document.head) {
+    document.head.appendChild(styleNode);
 }
 let titleCssContent = '';
 const parseFont = (fontSel, fontInp, fontData, fontNameSuffix) => {
@@ -10676,15 +10913,153 @@ const thQModal = gid('thQuoteModal');
         }
         const exportFmt = (override && override.format) ? override.format : (isMobileExport ? 'jpeg' : 'png');
 
-        // 确保当前预览中的所有字体和图片已加载解码完成，一次出图就完整
-        try {
-          if (document.fonts && document.fonts.ready) {
-            await Promise.race([
-              document.fonts.ready,
-              new Promise(resolve => setTimeout(resolve, 2500))
-            ]);
+        // 🌟 智能字体内联与防爆内存引擎 (修复安卓字体丢失 + 防止大中文字体双次编码撑爆酒馆重启)
+        const buildSafeFontEmbedCSS = async (cardEl) => {
+          window.__paipaiFontDataUriCache = window.__paipaiFontDataUriCache || new Map();
+          const cache = window.__paipaiFontDataUriCache;
+          const setCache = (k, v) => {
+            if (cache.has(k)) cache.delete(k);
+            cache.set(k, v);
+            while (cache.size > 3) {
+              const firstKey = cache.keys().next().value;
+              cache.delete(firstKey);
+            }
+          };
+
+          const arrayBufferToBase64 = (buf) => {
+            const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+            const chunk = 0x8000;
+            const parts = [];
+            for (let i = 0; i < bytes.length; i += chunk) {
+              parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunk)));
+            }
+            return btoa(parts.join(''));
+          };
+
+          const urlToFontDataUri = async (url, directBuf) => {
+            if (!url && !directBuf) return null;
+            if (typeof url === 'string' && url.startsWith('data:')) {
+              // 修正旧版 application/octet-stream dataURI，防止安卓/iOS SVG 引擎拒载
+              let fixed = url;
+              if (fixed.startsWith('data:application/octet-stream;base64,')) {
+                fixed = 'data:font/ttf;base64,' + fixed.slice('data:application/octet-stream;base64,'.length);
+              }
+              return { dataUri: fixed, format: '', byteSize: Math.round(fixed.length * 0.75) };
+            }
+            if (url && cache.has(url)) return cache.get(url);
+
+            try {
+              let buf = directBuf;
+              if (!buf && url) {
+                const res = await fetch(url, { mode: url.startsWith('blob:') ? 'same-origin' : 'cors' });
+                if (!res.ok) return null;
+                buf = await res.arrayBuffer();
+              }
+              if (!buf || !buf.byteLength) return null;
+              const info = window.__paipaiDetectFontFormat ? window.__paipaiDetectFontFormat(buf) : { mime: 'font/ttf', format: 'truetype' };
+              const b64 = arrayBufferToBase64(buf);
+              const entry = {
+                dataUri: `data:${info.mime};base64,${b64}`,
+                format: info.format,
+                byteSize: buf.byteLength
+              };
+              if (url) setCache(url, entry);
+              return entry;
+            } catch (e) {
+              console.warn('单个字体抓取失败，已跳过避免影响整体导出:', url, e);
+              return null;
+            }
+          };
+
+          // 收集当前生效的自定义 @font-face 规则
+          const faceMap = new Map(); // family -> { url, directBuf }
+          const styleSources = [
+            document.getElementById('dynamicStyle')?.textContent || '',
+            document.getElementById('paipai-book-title-font-style')?.textContent || ''
+          ];
+          const urlToBufferMap = new Map();
+          [
+            ['customFontData', 'customFontData_buffer'],
+            ['bookChapterCustomFontData', 'bookChapterCustomFontData_buffer'],
+            ['bookGlobalCustomFontData', 'bookGlobalCustomFontData_buffer'],
+            ['bookDropcapCustomFontData', 'bookDropcapCustomFontData_buffer']
+          ].forEach(([dKey, bKey]) => {
+            if (state && state[dKey] && state[bKey] && (state[bKey].byteLength || state[bKey] instanceof ArrayBuffer)) {
+              urlToBufferMap.set(state[dKey], state[bKey]);
+            }
+          });
+
+          const ffRe = /@font-face\s*\{[^}]*font-family:\s*['"]([^'"]+)['"][^}]*src:\s*url\(\s*['"]([^'"]+)['"]\s*\)/gi;
+          styleSources.forEach(cssTxt => {
+            let m;
+            while ((m = ffRe.exec(cssTxt)) !== null) {
+              const fam = m[1];
+              const u = m[2];
+              // 实体书字体仅在当前模板是实体书时内联，避免把未用到的十几MB字体也塞进内存
+              if (fam.startsWith('PaipaiFont_') && state && state.tmpl !== 'physical_book') continue;
+              faceMap.set(fam, { url: u, directBuf: urlToBufferMap.get(u) || null, isCustom: true });
+            }
+          });
+
+          // 仅在当前卡片真的包含对应 Phosphor 图标类时才内联图标字体
+          if (cardEl) {
+            if (cardEl.querySelector('.ph-bold')) {
+              faceMap.set('Phosphor-Bold', { url: 'https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/bold/Phosphor-Bold.woff2', directBuf: null, isCustom: false });
+            }
+            if (cardEl.querySelector('.ph-fill')) {
+              faceMap.set('Phosphor-Fill', { url: 'https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/Phosphor-Fill.woff2', directBuf: null, isCustom: false });
+            }
+            if (cardEl.querySelector('.ph')) {
+              faceMap.set('Phosphor', { url: 'https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/Phosphor.woff2', directBuf: null, isCustom: false });
+            }
           }
-        } catch (e) {}
+
+          // 显式等待所有生效字体解码就绪（安卓/iOS 必须，否则会回退系统字）
+          try {
+            const loadTasks = [];
+            if (document.fonts && typeof document.fonts.load === 'function') {
+              faceMap.forEach((_, fam) => {
+                loadTasks.push(document.fonts.load(`16px "${fam}"`).catch(() => {}));
+              });
+            }
+            if (document.fonts && document.fonts.ready) loadTasks.push(document.fonts.ready.catch(() => {}));
+            if (loadTasks.length > 0) {
+              await Promise.race([
+                Promise.all(loadTasks),
+                new Promise(resolve => setTimeout(resolve, 2500))
+              ]);
+            }
+          } catch (e) {}
+
+          const cssChunks = [];
+          let totalFontBytes = 0;
+          let hasCustomFont = false;
+          for (const [fam, info] of faceMap.entries()) {
+            const res = await urlToFontDataUri(info.url, info.directBuf);
+            if (!res || !res.dataUri) continue;
+            totalFontBytes += res.byteSize || 0;
+            if (info.isCustom) hasCustomFont = true;
+            const fmtStr = res.format ? ` format('${res.format}')` : '';
+            cssChunks.push(`@font-face { font-family: '${fam}'; src: url('${res.dataUri}')${fmtStr}; font-display: block; }`);
+          }
+
+          return {
+            fontEmbedCSS: cssChunks.join('\n'),
+            totalFontBytes,
+            hasCustomFont
+          };
+        };
+
+        const fontBundle = await buildSafeFontEmbedCSS(card);
+
+        // 大体积中文字体防 OOM 保护：手机端若字体 > 6MB 且未手动指定高倍率，温和封顶分辨率防止酒馆闪退重启
+        const isIOSExport = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        const isLargeFontMobile = isMobileExport && (fontBundle.totalFontBytes > 6 * 1024 * 1024);
+        if (isLargeFontMobile && (!override || !override.ratio)) {
+          const maxSafeForHugeFont = (card.scrollHeight || 0) > 3000 ? 1.5 : 2;
+          if (safeRatio > maxSafeForHugeFont) safeRatio = maxSafeForHugeFont;
+        }
+
         try {
           const imgs = Array.from(card.querySelectorAll('img'));
           await Promise.all(imgs.map(img => new Promise(resolve => {
@@ -10705,6 +11080,7 @@ const thQModal = gid('thQuoteModal');
 
         const baseFilter = (node) => {
           if (node && node.classList && node.classList.contains('hidden')) return false;
+          if (node && node.id === 'paipai-book-title-font-style') return false;
           return true;
         };
         const exportOptions = { 
@@ -10714,6 +11090,7 @@ const thQModal = gid('thQuoteModal');
             backgroundColor: exportFmt === 'jpeg' ? '#ffffff' : 'rgba(0, 0, 0, 0)', 
             style: { margin: '0', background: exportFmt === 'jpeg' ? '#ffffff' : 'transparent' },
             skipFonts: false,
+            fontEmbedCSS: fontBundle.fontEmbedCSS,
             filter: baseFilter
         };
 
@@ -10725,20 +11102,31 @@ const thQModal = gid('thQuoteModal');
           const restoreExternal = await inlineExternalAssetsForExport(card);
           try {
             try {
-              await captureOnce({ ...exportOptions, pixelRatio: isMobileExport ? 0.5 : 1 }).catch(() => {});
-              await new Promise(r => setTimeout(r, 120));
+              // 仅在非大字体场景下做轻预热（大字体跳过双次编码，彻底杜绝安卓/iOS 内存翻倍撑爆酒馆重启）
+              const shouldWarmup = !fontBundle.hasCustomFont && fontBundle.totalFontBytes < 1.5 * 1024 * 1024;
+              if (shouldWarmup) {
+                await captureOnce({ ...exportOptions, pixelRatio: isMobileExport ? 0.5 : 1 }).catch(() => {});
+                await new Promise(r => setTimeout(r, 100));
+              } else if (isIOSExport && fontBundle.totalFontBytes <= 4 * 1024 * 1024) {
+                // iOS 中小字体仅用无字体极轻预热图片层，不重复编码字体
+                await captureOnce({ ...exportOptions, pixelRatio: 0.5, skipFonts: true, fontEmbedCSS: '' }).catch(() => {});
+                await new Promise(r => setTimeout(r, 80));
+              }
               return await captureOnce(exportOptions);
             } catch (err1) {
-              console.warn('首次导出受跨域缓存/网络影响，启用 cacheBust 重试:', err1);
+              console.warn('首次导出异常，保留自定义字体降倍重试:', err1);
               try {
-                return await captureOnce({ ...exportOptions, cacheBust: true });
-              } catch (err2) {
-                console.warn('完整字体高倍导出异常，尝试兼容模式重绘:', err2);
                 return await captureOnce({
                   ...exportOptions,
-                  cacheBust: true,
-                  pixelRatio: Math.min(safeRatio, 2),
-                  skipFonts: true
+                  pixelRatio: Math.min(safeRatio, 1.5)
+                });
+              } catch (err2) {
+                console.warn('保留字体重绘仍异常，尝试极简兼容模式:', err2);
+                return await captureOnce({
+                  ...exportOptions,
+                  pixelRatio: Math.min(safeRatio, 1.5),
+                  skipFonts: true,
+                  fontEmbedCSS: ''
                 });
               }
             }
@@ -11647,19 +12035,16 @@ const thQModal = gid('thQuoteModal');
       localStorage.setItem('snapshot_text_presets', JSON.stringify(textPresets));
       renderTextPresets(); gid('textPresetSelect').value = ''; showToast('文案已删除');
     });
-    gid('pasteTextBtn')?.addEventListener('click', async () => {
-      try {
-        const text = await navigator.clipboard.readText();
-        if (!text) return showToast('剪贴板为空');
-        const te = gid('textEditor');
-        const s = te.selectionStart, eIdx = te.selectionEnd;
-        te.setRangeText(text, s, eIdx, 'end');
-        state.content = te.value;
-        saveState(); updateRender();
-        showToast('已成功粘贴');
-      } catch (err) {
-        showToast('读取剪贴板失败，请手动长按输入框粘贴');
-      }
+    gid('pasteTextBtn')?.addEventListener('click', () => {
+      const te = gid('textEditor');
+      if (!te) return;
+      if (!te.value && !state.content) return showToast('输入框已经是空的');
+      te.value = '';
+      state.content = '';
+      window.__paipaiUserEdited = true;
+      saveState(); updateRender();
+      te.focus();
+      showToast('已清空输入框');
     });
 
 // ===== 自动打码配方与模板逻辑 =====
@@ -13623,14 +14008,87 @@ gid('lbxScoreInput')?.addEventListener('input', () => {
 
     (function runDbHydrate() {
       setTimeout(async () => {
+        try {
+          if (window.__paipaiVault && window.__paipaiVault.ready) {
+            await window.__paipaiVault.ready;
+          }
+          // 从独立存储 KVStore 回填所有同步初始化的内存变量与下拉框，确保清空 localStorage 后重启也 100% 完整
+          const syncObjFromVault = (lsKey, targetObj, renderFn) => {
+            try {
+              const raw = localStorage.getItem(lsKey);
+              if (!raw) return;
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === 'object' && targetObj && typeof targetObj === 'object') {
+                Object.assign(targetObj, parsed);
+                if (typeof renderFn === 'function') renderFn();
+              }
+            } catch (e) {}
+          };
+          const syncArrFromVault = (lsKey, targetArr, renderFn) => {
+            try {
+              const raw = localStorage.getItem(lsKey);
+              if (!raw) return;
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed) && Array.isArray(targetArr) && parsed.length > targetArr.length) {
+                targetArr.length = 0;
+                targetArr.push(...parsed);
+                if (typeof renderFn === 'function') renderFn();
+              }
+            } catch (e) {}
+          };
+
+          syncObjFromVault('snapshot_custom_presets', typeof customPresets !== 'undefined' ? customPresets : null, typeof renderTmplPresets === 'function' ? renderTmplPresets : null);
+          syncObjFromVault('snapshot_text_presets', typeof textPresets !== 'undefined' ? textPresets : null, typeof renderTextPresets === 'function' ? renderTextPresets : null);
+          syncObjFromVault('snapshot_censor_presets', typeof censorPresets !== 'undefined' ? censorPresets : null, typeof renderCensorPresets === 'function' ? renderCensorPresets : null);
+          syncObjFromVault('snapshot_basic_presets', typeof basicPresets !== 'undefined' ? basicPresets : null, typeof renderBasicPresets === 'function' ? renderBasicPresets : null);
+          syncObjFromVault('snapshot_font_presets', typeof fontPresets !== 'undefined' ? fontPresets : null, typeof renderFontPresets === 'function' ? renderFontPresets : null);
+          syncObjFromVault('snapshot_color_presets', typeof colorPresets !== 'undefined' ? colorPresets : null, typeof renderColorPresets === 'function' ? renderColorPresets : null);
+          syncObjFromVault('snapshot_trans_presets', typeof transPresets !== 'undefined' ? transPresets : null, typeof renderTransPresets === 'function' ? renderTransPresets : null);
+          syncObjFromVault('snapshot_mockup_presets', typeof mockupPresets !== 'undefined' ? mockupPresets : null, typeof renderMockupPresets === 'function' ? renderMockupPresets : null);
+          syncObjFromVault('snapshot_syntax_presets', typeof syntaxPresets !== 'undefined' ? syntaxPresets : null, typeof renderSyntaxPresets === 'function' ? renderSyntaxPresets : null);
+          syncObjFromVault('snapshot_effect_css_presets', window.__paipaiCssPresets, null);
+          syncObjFromVault('snapshot_book_presets', window.__paipaiBookPresets, null);
+          syncObjFromVault('snapshot_ao3_presets', window.__paipaiAo3Presets, null);
+          syncObjFromVault('paipai_drafts', typeof paipaiDrafts !== 'undefined' ? paipaiDrafts : null, typeof renderDraftsList === 'function' ? renderDraftsList : null);
+          syncArrFromVault('paipai_history', typeof paipaiHistory !== 'undefined' ? paipaiHistory : null, typeof renderHistoryList === 'function' ? renderHistoryList : null);
+          syncArrFromVault('snapshot_starred_tmpls', typeof starredTmpls !== 'undefined' ? starredTmpls : null, typeof renderTmplPresets === 'function' ? renderTmplPresets : null);
+
+          // 同步导出清晰度下拉框 & 字体目录
+          try {
+            const claritySel = document.getElementById('exportClaritySelect');
+            const savedClarity = localStorage.getItem('paipaigou_export_clarity');
+            if (claritySel && savedClarity) claritySel.value = savedClarity;
+          } catch (e) {}
+          try {
+            const fontKeys = JSON.parse(localStorage.getItem('snapshot_custom_fonts_index') || '[]');
+            if (Array.isArray(fontKeys) && fontKeys.length) {
+              window.cFonts = window.cFonts || {};
+              fontKeys.forEach(k => { if (!window.cFonts[k]) window.cFonts[k] = 'loading'; });
+              if (typeof window.refreshAllFontSelectors === 'function') window.refreshAllFontSelectors();
+            }
+          } catch (e) {}
+          // 重新读取可能刚从独立 KVStore 恢复的最新状态
+          try {
+            const vaultStateRaw = localStorage.getItem('snapshot_state_v9');
+            if (vaultStateRaw && typeof state !== 'undefined' && !window.__paipaiUserEdited) {
+              const vs = JSON.parse(vaultStateRaw);
+              if (vs && typeof vs === 'object' && Number(vs._savedAt || 0) >= Number(state._savedAt || 0)) {
+                Object.assign(state, vs);
+                if (typeof loadState === 'function') loadState();
+                if (typeof updateRender === 'function') updateRender();
+              }
+            }
+          } catch (e) {}
+        } catch (e) { console.warn('paipaiVault hydrate error:', e); }
+
         if (typeof paipaiDB === 'undefined' || !paipaiDB.getItem) return;
         try {
           const hydrateSimpleSelect = async (dbKey, selectId, placeholder, targetObj) => {
             const dbVal = await paipaiDB.getItem(dbKey);
-            if (!dbVal || typeof dbVal !== 'object' || Object.keys(dbVal).length === 0) return;
             try {
               const cur = JSON.parse(localStorage.getItem(dbKey) || '{}');
-              const merged = { ...dbVal, ...cur };
+              const merged = { ...(dbVal && typeof dbVal === 'object' ? dbVal : {}), ...(cur && typeof cur === 'object' ? cur : {}) };
+              if (Object.keys(merged).length === 0) return;
               if (targetObj && typeof targetObj === 'object') Object.assign(targetObj, merged);
               try {
                 if (JSON.stringify(merged).length < 200000) {

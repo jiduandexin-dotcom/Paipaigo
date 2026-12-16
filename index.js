@@ -1,5 +1,5 @@
 const MODULE_NAME = 'paipaigou';
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.4.1';
 const APP_URL = new URL('./app.html?v=' + APP_VERSION, import.meta.url).href;
 const MANIFEST_URL = new URL('./manifest.json', import.meta.url).href;
 const REMOTE_MANIFEST_URLS = [
@@ -28,21 +28,37 @@ function getBestSavedAppState() {
         }
     } catch (e) {}
 
+    let best = null;
     if (srvState && lsState) {
-        return Number(srvState._savedAt || 0) >= Number(lsState._savedAt || 0) ? srvState : lsState;
+        best = Number(srvState._savedAt || 0) >= Number(lsState._savedAt || 0) ? srvState : lsState;
+    } else {
+        best = srvState || lsState || null;
     }
-    return srvState || lsState || null;
+
+    // 一次性无损迁移旧 localStorage 备份到酒馆独立设置，并释放浏览器 localStorage 空间
+    if (lsState) {
+        try {
+            const ctx = SillyTavern.getContext();
+            if (ctx && ctx.extensionSettings) {
+                if (!ctx.extensionSettings[MODULE_NAME]) ctx.extensionSettings[MODULE_NAME] = {};
+                ctx.extensionSettings[MODULE_NAME].appState = best;
+                if (typeof ctx.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
+                localStorage.removeItem(PARENT_STATE_BACKUP_KEY);
+            }
+        } catch (e) {}
+    }
+    return best;
 }
 
 function persistAppStateToHost(st) {
     if (!st || typeof st !== 'object') return;
-    try { localStorage.setItem(PARENT_STATE_BACKUP_KEY, JSON.stringify(st)); } catch (e) {}
     try {
         const ctx = SillyTavern.getContext();
         if (ctx && ctx.extensionSettings) {
             if (!ctx.extensionSettings[MODULE_NAME]) ctx.extensionSettings[MODULE_NAME] = {};
             ctx.extensionSettings[MODULE_NAME].appState = st;
             if (typeof ctx.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
+            try { localStorage.removeItem(PARENT_STATE_BACKUP_KEY); } catch (e) {}
         }
     } catch (e) {}
 }
