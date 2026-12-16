@@ -11287,7 +11287,9 @@ const thQModal = gid('thQuoteModal');
 
             ctx.globalAlpha = style.opacity;
             ctx.fillStyle = style.color;
-            ctx.font = `${style.fontStyle} ${style.fontWeight} ${fSize}px ${style.fontFamily}`;
+            const isSingleFileCustomFace = /PaipaiCustomFont_|PaipaiFont_/.test(style.fontFamily || '');
+            const drawWeight = isSingleFileCustomFace ? '400' : style.fontWeight;
+            ctx.font = `${style.fontStyle} ${drawWeight} ${fSize}px ${style.fontFamily}`;
             ctx.textBaseline = 'alphabetic';
             ctx.textAlign = 'left';
 
