@@ -11131,7 +11131,6 @@ const thQModal = gid('thQuoteModal');
           const items = [];
           const hiddenParents = new Set();
           if (!rootEl || customFontFamilies.size === 0) return { items, hiddenParents };
-
           const rootRect = rootEl.getBoundingClientRect();
           if (!rootRect || rootRect.width <= 0 || rootRect.height <= 0) return { items, hiddenParents };
 
@@ -11171,7 +11170,30 @@ const thQModal = gid('thQuoteModal');
             return op;
           };
 
+          const segmenter = (typeof Intl !== 'undefined' && Intl.Segmenter)
+            ? new Intl.Segmenter('zh', { granularity: 'grapheme' })
+            : null;
+
+          const getGraphemeRanges = (str) => {
+            const out = [];
+            if (segmenter) {
+              for (const seg of segmenter.segment(str)) {
+                out.push([seg.index, seg.index + seg.segment.length, seg.segment]);
+              }
+              return out;
+            }
+            let i = 0;
+            while (i < str.length) {
+              const cp = str.codePointAt(i);
+              const step = cp > 0xFFFF ? 2 : 1;
+              out.push([i, i + step, str.slice(i, i + step)]);
+              i += step;
+            }
+            return out;
+          };
+
           const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null);
+          const charRange = document.createRange();
           let node;
           while ((node = walker.nextNode())) {
             const raw = node.nodeValue;
@@ -11186,11 +11208,6 @@ const thQModal = gid('thQuoteModal');
             if ((cs.webkitBackgroundClip || cs.backgroundClip || '') === 'text') continue;
             if (!usesCustomFont(cs.fontFamily)) continue;
 
-            const range = document.createRange();
-            range.selectNodeContents(node);
-            const allRects = Array.from(range.getClientRects()).filter(r => r.width > 0.3 && r.height > 0.5);
-            if (allRects.length === 0) continue;
-
             const clipRect = getClipRect(el);
             const opacity = getEffectiveOpacity(el);
             if (opacity <= 0.01) continue;
@@ -11201,103 +11218,78 @@ const thQModal = gid('thQuoteModal');
               fontSize: parseFloat(cs.fontSize) || 14,
               fontFamily: cs.fontFamily,
               color: cs.color || '#000000',
-              letterSpacing: cs.letterSpacing && cs.letterSpacing !== 'normal' ? cs.letterSpacing : '0px',
               textShadow: cs.textShadow && cs.textShadow !== 'none' ? cs.textShadow : '',
               textDecorationLine: cs.textDecorationLine || 'none',
               opacity
             };
 
-            if (allRects.length === 1) {
-              const trimmed = raw.replace(/^\s+|\s+$/g, '');
-              if (trimmed) {
-                items.push({ text: raw.replace(/[\r\n]+/g, ' '), rect: allRects[0], style: styleInfo, clipRect });
-                hiddenParents.add(el);
-              }
-            } else {
-              // 多行换行：逐段定位每行对应的精确字符子串，确保换行位置与屏幕预览 100% 一致
-              const lineSegments = [];
-              let startIdx = 0;
-              const len = raw.length;
-              while (startIdx < len) {
-                while (startIdx < len && (raw[startIdx] === '\n' || raw[startIdx] === '\r')) startIdx++;
-                if (startIdx >= len) break;
-                let lo = startIdx + 1, hi = len, bestEnd = startIdx + 1, bestRect = null;
-                const rStart = document.createRange();
-                rStart.setStart(node, startIdx);
-                rStart.setEnd(node, startIdx + 1);
-                const firstLineTop = rStart.getClientRects()[0]?.top;
-                if (firstLineTop === undefined) { startIdx++; continue; }
+            const glyphs = [];
+            const segments = getGraphemeRanges(raw);
+            for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+              const [a, b, ch] = segments[sIdx];
+              if (!ch || ch === '\n' || ch === '\r' || ch === '\t') continue;
+              if (ch === ' ') continue;
+              try {
+                charRange.setStart(node, a);
+                charRange.setEnd(node, b);
+                const rects = charRange.getClientRects();
+                const r = rects && rects[0];
+                if (r && r.width > 0.1 && r.height > 0.5) {
+                  glyphs.push({ ch, left: r.left, top: r.top, width: r.width, height: r.height });
+                }
+              } catch (e) {}
+            }
 
-                while (lo <= hi) {
-                  const mid = (lo + hi) >> 1;
-                  const rTest = document.createRange();
-                  rTest.setStart(node, startIdx);
-                  rTest.setEnd(node, mid);
-                  const rects = Array.from(rTest.getClientRects()).filter(r => r.width > 0.2 && r.height > 0.5);
-                  const distinctLines = new Set(rects.map(r => Math.round(r.top / 2)));
-                  if (distinctLines.size <= 1) {
-                    bestEnd = mid;
-                    bestRect = rects[0] || bestRect;
-                    lo = mid + 1;
-                  } else {
-                    hi = mid - 1;
-                  }
-                }
-                const segTxt = raw.slice(startIdx, bestEnd).replace(/[\r\n]+/g, '');
-                if (segTxt.trim() && bestRect && bestRect.width > 0.3) {
-                  lineSegments.push({ text: segTxt, rect: bestRect });
-                }
-                startIdx = Math.max(startIdx + 1, bestEnd);
+            if (glyphs.length > 0) {
+              // 仅在需要下划线/删除线时记录整行矩形
+              let lineRects = null;
+              if (styleInfo.textDecorationLine && styleInfo.textDecorationLine !== 'none') {
+                charRange.selectNodeContents(node);
+                lineRects = Array.from(charRange.getClientRects()).filter(r => r.width > 0.3 && r.height > 0.5);
               }
-              if (lineSegments.length > 0) {
-                lineSegments.forEach(seg => items.push({ text: seg.text, rect: seg.rect, style: styleInfo, clipRect }));
-                hiddenParents.add(el);
-              }
+              items.push({ glyphs, lineRects, style: styleInfo, clipRect });
+              hiddenParents.add(el);
             }
           }
-          return { items, hiddenParents, rootRect };
+          return { items, hiddenParents, rootRect, offsetHeight: rootEl.offsetHeight || 0 };
         };
 
         const drawCollectedTextOnCanvas = (canvas, collected) => {
           if (!canvas || !collected || !collected.items || collected.items.length === 0) return;
-          const { items, rootRect } = collected;
+          const { items, rootRect, offsetHeight } = collected;
           const ctx = canvas.getContext('2d');
           if (!ctx) return;
 
           const scaleX = canvas.width / rootRect.width;
           const scaleY = canvas.height / rootRect.height;
-          const rootZoom = parseFloat(getComputedStyle(card).zoom) || 1;
+          const fontPixelRatio = offsetHeight > 0 ? (canvas.height / offsetHeight) : scaleY;
 
           items.forEach(item => {
-            const { text, rect, style, clipRect } = item;
-            const x = (rect.left - rootRect.left) * scaleX;
-            const w = rect.width * scaleX;
-            const topY = (rect.top - rootRect.top) * scaleY;
-            const h = rect.height * scaleY;
-            const fSize = style.fontSize * rootZoom * scaleY;
+            const { glyphs, lineRects, style, clipRect } = item;
+            const fSize = style.fontSize * fontPixelRatio;
+            const isSingleFileCustomFace = /PaipaiCustomFont_|PaipaiFont_/.test(style.fontFamily || '');
+            const rawWeightNum = style.fontWeight === 'bold' || style.fontWeight === 'bolder'
+              ? 700
+              : (parseInt(style.fontWeight, 10) || 400);
+            const drawWeight = isSingleFileCustomFace ? '400' : style.fontWeight;
+            const fauxBoldStroke = isSingleFileCustomFace
+              ? (rawWeightNum >= 700 ? fSize * 0.030 : (rawWeightNum >= 600 ? fSize * 0.016 : 0))
+              : 0;
 
             ctx.save();
-            const cLeft = (clipRect.left - rootRect.left) * scaleX - 1;
-            const cTop = (clipRect.top - rootRect.top) * scaleY - 1;
-            const cW = Math.max(1, (clipRect.right - clipRect.left) * scaleX + 2);
-            const cH = Math.max(1, (clipRect.bottom - clipRect.top) * scaleY + 2);
+            const cLeft = (clipRect.left - rootRect.left) * scaleX - 2;
+            const cTop = (clipRect.top - rootRect.top) * scaleY - 2;
+            const cW = Math.max(1, (clipRect.right - clipRect.left) * scaleX + 4);
+            const cH = Math.max(1, (clipRect.bottom - clipRect.top) * scaleY + 4);
             ctx.beginPath();
             ctx.rect(cLeft, cTop, cW, cH);
             ctx.clip();
 
             ctx.globalAlpha = style.opacity;
             ctx.fillStyle = style.color;
-            const isSingleFileCustomFace = /PaipaiCustomFont_|PaipaiFont_/.test(style.fontFamily || '');
-            const drawWeight = isSingleFileCustomFace ? '400' : style.fontWeight;
             ctx.font = `${style.fontStyle} ${drawWeight} ${fSize}px ${style.fontFamily}`;
             ctx.textBaseline = 'alphabetic';
             ctx.textAlign = 'left';
-
-            const lsVal = parseFloat(style.letterSpacing) || 0;
-            const lsScaled = lsVal * scaleX;
-            if ('letterSpacing' in ctx) {
-              ctx.letterSpacing = `${lsScaled}px`;
-            }
 
             if (style.textShadow) {
               const sm = style.textShadow.match(/(rgba?\([^)]+\)|#[0-9a-fA-F]+)\s+(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+(-?[\d.]+)px)?/);
@@ -11309,48 +11301,48 @@ const thQModal = gid('thQuoteModal');
               }
             }
 
-            const metrics = ctx.measureText(text);
-            const ascent = metrics.fontBoundingBoxAscent || fSize * 0.82;
-            const descent = metrics.fontBoundingBoxDescent || fSize * 0.18;
-            const baselineY = topY + (h + ascent - descent) / 2;
+            const sampleMetrics = ctx.measureText('永Ag');
+            const ascent = sampleMetrics.fontBoundingBoxAscent || fSize * 0.82;
+            const descent = sampleMetrics.fontBoundingBoxDescent || fSize * 0.18;
 
-            const rawWeightNum = style.fontWeight === 'bold' || style.fontWeight === 'bolder'
-              ? 700
-              : (parseInt(style.fontWeight, 10) || 400);
-            const fauxBoldShift = isSingleFileCustomFace
-              ? (rawWeightNum >= 700 ? Math.max(0.5, fSize * 0.032) : (rawWeightNum >= 600 ? Math.max(0.35, fSize * 0.018) : 0))
-              : 0;
-
-            const paintTextAt = (dx) => {
-              if (!('letterSpacing' in ctx) && Math.abs(lsScaled) > 0.1) {
-                let cx = x + dx;
-                for (const ch of text) {
-                  ctx.fillText(ch, cx, baselineY);
-                  cx += ctx.measureText(ch).width + lsScaled;
-                }
-              } else {
-                ctx.fillText(text, x + dx, baselineY);
-              }
-            };
-            paintTextAt(0);
-            if (fauxBoldShift > 0) {
-              const prevShadowColor = ctx.shadowColor;
-              ctx.shadowColor = 'transparent';
-              paintTextAt(fauxBoldShift);
-              ctx.shadowColor = prevShadowColor;
+            if (fauxBoldStroke > 0) {
+              ctx.strokeStyle = style.color;
+              ctx.lineWidth = fauxBoldStroke;
+              ctx.lineJoin = 'round';
+              ctx.miterLimit = 2;
             }
 
-            if (style.textDecorationLine && style.textDecorationLine !== 'none') {
+            // 逐字严格按 DOM Range 精确坐标绘制：字距、标点挤压、居中/右对齐、换行与预览 100% 像素级一致
+            for (let gIdx = 0; gIdx < glyphs.length; gIdx++) {
+              const g = glyphs[gIdx];
+              const gx = (g.left - rootRect.left) * scaleX;
+              const gTopY = (g.top - rootRect.top) * scaleY;
+              const gH = g.height * scaleY;
+              const baselineY = gTopY + (gH + ascent - descent) / 2;
+              if (fauxBoldStroke > 0) {
+                ctx.strokeText(g.ch, gx, baselineY);
+              }
+              ctx.fillText(g.ch, gx, baselineY);
+            }
+
+            if (lineRects && style.textDecorationLine && style.textDecorationLine !== 'none') {
               ctx.strokeStyle = style.color;
               ctx.lineWidth = Math.max(1, fSize * 0.06);
-              if (style.textDecorationLine.includes('underline')) {
-                const uy = baselineY + Math.max(1, fSize * 0.12);
-                ctx.beginPath(); ctx.moveTo(x, uy); ctx.lineTo(x + w, uy); ctx.stroke();
-              }
-              if (style.textDecorationLine.includes('line-through')) {
-                const ly = topY + h * 0.52;
-                ctx.beginPath(); ctx.moveTo(x, ly); ctx.lineTo(x + w, ly); ctx.stroke();
-              }
+              lineRects.forEach(lr => {
+                const lx = (lr.left - rootRect.left) * scaleX;
+                const lw = lr.width * scaleX;
+                const lTopY = (lr.top - rootRect.top) * scaleY;
+                const lH = lr.height * scaleY;
+                const lBase = lTopY + (lH + ascent - descent) / 2;
+                if (style.textDecorationLine.includes('underline')) {
+                  const uy = lBase + Math.max(1, fSize * 0.12);
+                  ctx.beginPath(); ctx.moveTo(lx, uy); ctx.lineTo(lx + lw, uy); ctx.stroke();
+                }
+                if (style.textDecorationLine.includes('line-through')) {
+                  const ly = lTopY + lH * 0.52;
+                  ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + lw, ly); ctx.stroke();
+                }
+              });
             }
 
             ctx.restore();
