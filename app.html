@@ -11232,8 +11232,12 @@ const thQModal = gid('thQuoteModal');
               try {
                 charRange.setStart(node, a);
                 charRange.setEnd(node, b);
-                const rects = charRange.getClientRects();
-                const r = rects && rects[0];
+                const rects = Array.from(charRange.getClientRects());
+                let r = rects.find(rc => rc.width > 0.1 && rc.height > 0.5);
+                if (!r) {
+                  const br = charRange.getBoundingClientRect();
+                  if (br && br.width > 0.1 && br.height > 0.5) r = br;
+                }
                 if (r && r.width > 0.1 && r.height > 0.5) {
                   glyphs.push({ ch, left: r.left, top: r.top, width: r.width, height: r.height });
                 }
@@ -11273,7 +11277,7 @@ const thQModal = gid('thQuoteModal');
               : (parseInt(style.fontWeight, 10) || 400);
             const drawWeight = isSingleFileCustomFace ? '400' : style.fontWeight;
             const fauxBoldStroke = isSingleFileCustomFace
-              ? (rawWeightNum >= 700 ? fSize * 0.030 : (rawWeightNum >= 600 ? fSize * 0.016 : 0))
+              ? (rawWeightNum >= 700 ? fSize * 0.014 : 0)
               : 0;
 
             ctx.save();
